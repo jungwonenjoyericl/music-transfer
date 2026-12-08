@@ -1,19 +1,30 @@
 import { createPrivateKey, sign } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import type { Track } from "@/lib/types";
+import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
 
 const appleApi = "https://api.music.apple.com/v1";
 
 type AppleSong = {
   id: string;
+  type?: string;
   attributes?: {
     name: string;
     artistName: string;
     albumName?: string;
     durationInMillis?: number;
     isrc?: string;
+    playParams?: { catalogId?: string };
   };
 };
+
+type AppleLibraryPlaylist = {
+  id: string;
+  type: string;
+  attributes?: { name: string; canEdit?: boolean; description?: { standard?: string } };
+};
+
+type ApplePage<T> = { data?: T[]; next?: string };
 
 export function getAppleDeveloperToken(origin?: string): string {
   const teamId = process.env.APPLE_MUSIC_TEAM_ID;
@@ -91,6 +102,9 @@ async function appleRequest(
   if (addingTrack && [400, 404, 409, 422].includes(response.status)) {
     throw new AppError("Apple Music kunde inte lägga till den här låten.", 422);
   }
+  if (response.status === 404) {
+    throw new AppError("Apple Music kunde inte hitta det begärda innehållet.", 404);
+  }
   if (!response.ok) {
     throw new AppError("Apple Music kunde inte slutföra anropet.", 502);
   }
@@ -115,18 +129,20 @@ export async function verifyAppleMusicUserToken(token: string): Promise<{ storef
   return { storefront };
 }
 
+function toTrack({ id, attributes }: AppleSong): Track | undefined {
+  if (!attributes?.name || !attributes.artistName) return;
+  return {
+    id,
+    title: attributes.name,
+    artist: attributes.artistName,
+    durationMs: attributes.durationInMillis ?? null,
+    isrc: attributes.isrc,
+    album: attributes.albumName,
+  };
+}
+
 function toTracks(songs: AppleSong[]): Track[] {
-  return songs.flatMap(({ id, attributes }) => {
-    if (!attributes?.name || !attributes.artistName) return [];
-    return [{
-      id,
-      title: attributes.name,
-      artist: attributes.artistName,
-      durationMs: attributes.durationInMillis ?? null,
-      ...(attributes.isrc ? { isrc: attributes.isrc } : {}),
-      ...(attributes.albumName ? { album: attributes.albumName } : {}),
-    }];
-  });
+  return songs.flatMap((song) => toTrack(song) ?? []);
 }
 
 export async function findAppleTracksByIsrc(storefront: string, isrc: string): Promise<Track[]> {
@@ -174,4 +190,105 @@ export async function addApplePlaylistTracks(token: string, playlistId: string, 
   await appleRequest(`/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, token, {
     data: trackIds.map((id) => ({ id, type: "songs" })),
   }, true);
+}
+
+async function* libraryPages<T>(path: string, token: string) {
+  const first = new URL(`${appleApi}${path}`);
+  const visited = new Set<string>();
+  let url: URL | undefined = first;
+
+  while (url) {
+    if (url.origin !== first.origin || url.pathname !== first.pathname || visited.has(url.href)) {
+      throw new AppError("Apple Music skickade en ogiltig pagineringslänk.", 502);
+    }
+    visited.add(url.href);
+    const page: ApplePage<T> = await appleJson(await appleRequest(`${path}${url.search}`, token));
+    if (!Array.isArray(page.data)) throw new AppError("Apple Music skickade ett oväntat bibliotekssvar.", 502);
+    yield page.data;
+    url = page.next ? new URL(page.next, url) : undefined;
+  }
+}
+
+function toSourcePlaylist(playlist?: AppleLibraryPlaylist): SourcePlaylist | undefined {
+  if (playlist?.type !== "library-playlists" || playlist.attributes?.canEdit !== true || !playlist.attributes.name) return;
+  return {
+    id: playlist.id,
+    name: playlist.attributes.name,
+    description: playlist.attributes.description?.standard,
+  };
+}
+
+export async function getApplePlaylists(token: string): Promise<SourcePlaylist[]> {
+  const playlists: SourcePlaylist[] = [];
+  for await (const page of libraryPages<AppleLibraryPlaylist>("/me/library/playlists", token)) {
+    for (const resource of page) {
+      const playlist = toSourcePlaylist(resource);
+      if (playlist) playlists.push(playlist);
+    }
+  }
+  return playlists;
+}
+
+function songCatalogId(song: AppleSong): string | undefined {
+  return song.type === "songs" ? song.id : song.attributes?.playParams?.catalogId;
+}
+
+async function catalogIsrcs(storefront: string, songs: AppleSong[]) {
+  const ids = [...new Set(songs.flatMap((song) => {
+    const id = songCatalogId(song);
+    return song.attributes?.isrc || !id || !/^\d+$/.test(id) ? [] : [id];
+  }))];
+  const codes = new Map<string, string>();
+  const batchSize = 50;
+
+  for (let start = 0; start < ids.length; start += batchSize) {
+    const params = new URLSearchParams({ ids: ids.slice(start, start + batchSize).join(",") });
+    try {
+      const response = await appleRequest(`/catalog/${encodeURIComponent(storefront)}/songs?${params}`);
+      const payload = await appleJson<ApplePage<AppleSong>>(response);
+      for (const song of payload.data ?? []) {
+        if (song.attributes?.isrc) codes.set(song.id, song.attributes.isrc);
+      }
+    } catch (error) {
+      // Library songs can outlive their catalog entries. Metadata matching still works.
+      if (!(error instanceof AppError) || error.status !== 404) throw error;
+    }
+  }
+  return codes;
+}
+
+function librarySong(song: AppleSong | null): song is AppleSong {
+  return song?.type === "library-songs" || song?.type === "songs";
+}
+
+export async function readApplePlaylist(playlistId: string, token: string, storefront: string) {
+  if (!/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(playlistId)) {
+    throw new AppError("Apple Music-spellistans ID är ogiltigt.");
+  }
+  const path = `/me/library/playlists/${encodeURIComponent(playlistId)}`;
+  const payload = await appleJson<ApplePage<AppleLibraryPlaylist>>(await appleRequest(path, token));
+  const playlist = toSourcePlaylist(payload.data?.[0]);
+  if (!playlist) throw new AppError("Välj en spellista som du kan redigera i Apple Music.", 403);
+
+  const entries: (AppleSong | null)[] = [];
+  for await (const page of libraryPages<AppleSong | null>(`${path}/tracks`, token)) entries.push(...page);
+
+  const isrcs = await catalogIsrcs(storefront, entries.filter(librarySong));
+  const tracks = entries.map<SourceTrack>((song, position) => {
+    const recognizedSong = librarySong(song) ? song : undefined;
+    const id = recognizedSong && songCatalogId(recognizedSong);
+    const track = recognizedSong && toTrack(recognizedSong);
+    if (track) return { track: { ...track, isrc: track.isrc ?? (id ? isrcs.get(id) : undefined) } };
+    return {
+      track: {
+        id: song?.id ?? `apple-unavailable-${position}`,
+        title: song?.attributes?.name || "Otillgänglig låt",
+        artist: song?.attributes?.artistName ?? "",
+        durationMs: song?.attributes?.durationInMillis ?? null,
+      },
+      unavailable: true,
+    };
+  });
+
+  return { playlist, tracks };
 }

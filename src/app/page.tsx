@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowLeftRight,
   ArrowRight,
   ArrowUp,
   AudioLines,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { defaultDirection, directions, parseDirection, type TransferDirection } from "@/lib/direction";
 import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
 import type { PreviewResponse, SessionStatus, TransferResult } from "@/lib/workflow-types";
 import { PreviewTracks, TransferSummary } from "./transfer-view";
@@ -24,8 +26,8 @@ type Provider = "spotify" | "apple";
 type Playlist = PreviewResponse["playlist"];
 
 const services = [
-  { provider: "spotify", name: "Spotify", role: "Källa" },
-  { provider: "apple", name: "Apple Music", role: "Mål" },
+  { provider: "spotify", name: "Spotify" },
+  { provider: "apple", name: "Apple Music" },
 ] as const;
 
 class RequestError extends Error {
@@ -70,6 +72,7 @@ function ServiceIcon({ provider }: { provider: Provider }) {
 }
 
 export default function MusicTransfer() {
+  const [direction, setDirection] = useState<TransferDirection>(defaultDirection);
   const [session, setSession] = useState<SessionStatus>();
   const [sessionError, setSessionError] = useState("");
   const [sessionAttempt, setSessionAttempt] = useState(0);
@@ -89,7 +92,11 @@ export default function MusicTransfer() {
   const [copyError, setCopyError] = useState("");
   const [result, setResult] = useState<TransferResult>();
   const live = session?.demo === false;
-  const ready = Boolean(session?.spotifyConnected && session.appleConnected);
+  const reverse = direction === "apple-to-spotify";
+  const { sourceName, targetName } = directions[direction];
+  const orderedServices = reverse ? [services[1], services[0]] : services;
+  const needsSpotifyWrite = reverse && Boolean(session?.spotifyConnected && !session.spotifyCanWrite);
+  const ready = Boolean(session?.spotifyConnected && session.appleConnected && !needsSpotifyWrite);
   const previewId = preview?.previewId;
 
   useEffect(() => {
@@ -99,9 +106,11 @@ export default function MusicTransfer() {
       .then((status) => {
         if (controller.signal.aborted) return;
         const url = new URL(window.location.href);
+        const savedDirection = parseDirection(url.searchParams.get("direction"));
+        if (savedDirection) setDirection(savedDirection);
         const spotifyStatus = url.searchParams.get("spotify");
         if (spotifyStatus === "denied") {
-          setConnectionError("Spotify-åtkomst nekades. Godkänn spellisteåtkomst och kontrollera att ditt konto har tillgång till Spotify-appen.");
+          setConnectionError("Spotify-åtkomst nekades. Godkänn behörigheten för överföringen och kontrollera att ditt konto har tillgång till Spotify-appen.");
         } else if (spotifyStatus === "error") {
           setConnectionError("Spotify kunde inte anslutas. Försök igen.");
         }
@@ -131,8 +140,8 @@ export default function MusicTransfer() {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    const fallback = "Det gick inte att hämta dina spellistor från Spotify.";
-    requestJson<{ playlists: Playlist[] }>("/api/playlists", fallback, { signal: controller.signal })
+    const fallback = `Det gick inte att hämta dina spellistor från ${sourceName}.`;
+    requestJson<{ playlists: Playlist[] }>(`/api/playlists?direction=${direction}`, fallback, { signal: controller.signal })
       .then(({ playlists }) => {
         if (controller.signal.aborted) return;
         setPlaylists(playlists);
@@ -147,7 +156,7 @@ export default function MusicTransfer() {
         }
       });
     return () => controller.abort();
-  }, [ready, playlistAttempt]);
+  }, [direction, sourceName, ready, playlistAttempt]);
 
   useEffect(() => {
     if (previewId) document.getElementById("preview-title")?.focus();
@@ -164,7 +173,7 @@ export default function MusicTransfer() {
     const fallback = "Anslutningen misslyckades. Försök igen.";
     if (!session.demo && provider === "spotify") {
       // The OAuth route redirects the entire document to Spotify.
-      window.location.assign(new URL("/api/spotify/connect", window.location.origin).href);
+      window.location.assign(new URL(`/api/spotify/connect?direction=${direction}`, window.location.origin).href);
       return;
     }
     try {
@@ -189,6 +198,20 @@ export default function MusicTransfer() {
     setResult(undefined);
   }
 
+  function switchDirection() {
+    const next = reverse ? defaultDirection : "apple-to-spotify";
+    const url = new URL(window.location.href);
+    if (next === defaultDirection) url.searchParams.delete("direction");
+    else url.searchParams.set("direction", next);
+    window.history.replaceState(window.history.state, "", url);
+    setDirection(next);
+    setConnectionError("");
+    setPlaylists(undefined);
+    setPlaylistId("");
+    setPlaylistError("");
+    clearPreview();
+  }
+
   async function loadPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ready || !playlistId || connecting || previewBusy || copyBusy) return;
@@ -196,7 +219,7 @@ export default function MusicTransfer() {
     setPreviewBusy(true);
     const fallback = "Det gick inte att förhandsgranska spellistan. Försök igen.";
     try {
-      setPreview(await requestJson<PreviewResponse>("/api/preview", fallback, postJson({ playlistId })));
+      setPreview(await requestJson<PreviewResponse>("/api/preview", fallback, postJson({ playlistId, direction })));
     } catch (error) {
       setPreviewError(errorText(error, fallback));
       if (error instanceof RequestError && error.status === 401) {
@@ -260,11 +283,21 @@ export default function MusicTransfer() {
         <section className="hero" aria-labelledby="page-title">
           <div className="hero-copy">
             <div className="hero-direction">
-              <span className="direction-dot spotify-dot" />
-              Spotify
-              <ArrowRight size={14} aria-hidden="true" />
-              <span className="direction-dot apple-dot" />
-              Apple Music
+              <span className="direction-label" aria-live="polite">
+                <span className={`direction-dot ${reverse ? "apple" : "spotify"}-dot`} />
+                {sourceName}
+                <ArrowRight size={14} aria-label="till" />
+                <span className={`direction-dot ${reverse ? "spotify" : "apple"}-dot`} />
+                {targetName}
+              </span>
+              <button
+                type="button"
+                className="direction-switch"
+                disabled={Boolean(connecting) || previewBusy || copyBusy}
+                onClick={switchDirection}
+              >
+                <ArrowLeftRight size={14} aria-hidden="true" /> Byt riktning
+              </button>
             </div>
             <h1 id="page-title">Kopiera din <em>spellista.</em></h1>
             <p>Granska låtträffarna och välj vilka låtar du vill kopiera.</p>
@@ -288,7 +321,7 @@ export default function MusicTransfer() {
                 <span className="step-number" aria-hidden="true">01</span>
                 <div>
                   <h2 id="services-title">Anslut dina tjänster</h2>
-                  <p>{session?.demo ? "Prova flödet med exempeldata utan att ansluta dina konton." : "Anslut Spotify som källa och Apple Music som mål."}</p>
+                  <p>{session?.demo ? "Prova flödet med exempeldata utan att ansluta dina konton." : `Anslut ${sourceName} som källa och ${targetName} som mål.`}</p>
                 </div>
               </div>
               {sessionError && (
@@ -317,14 +350,16 @@ export default function MusicTransfer() {
                 </div>
               )}
               <div className="service-list">
-                {services.map(({ provider, name, role }) => {
-                  const connected = provider === "spotify" ? session?.spotifyConnected : session?.appleConnected;
+                {orderedServices.map(({ provider, name }, index) => {
+                  const connected = provider === "spotify"
+                    ? session?.spotifyConnected && !needsSpotifyWrite
+                    : session?.appleConnected;
                   const preparingApple = live && provider === "apple" && !appleReady;
                   const disabled = !session || Boolean(connecting) || previewBusy || copyBusy || preparingApple;
                   return (
                     <div className="service-row" key={provider}>
                       <ServiceIcon provider={provider} />
-                      <div className="service-name"><strong>{name}</strong><span>{role}</span></div>
+                      <div className="service-name"><strong>{name}</strong><span>{index === 0 ? "Källa" : "Mål"}</span></div>
                       {connected ? (
                         <div className="service-state">
                           <span className="connection-badge"><Check size={14} aria-hidden="true" /> Ansluten</span>
@@ -345,7 +380,8 @@ export default function MusicTransfer() {
                           disabled={disabled}
                           onClick={() => void connect(provider)}
                         >
-                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Ansluter…</> : preparingApple && !appleError ? "Läser in…" : `Anslut ${name}`}
+                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Ansluter…</> : preparingApple && !appleError ? "Läser in…" : provider === "spotify" && needsSpotifyWrite
+                            ? "Ge Spotify skrivbehörighet" : `Anslut ${name}`}
                         </button>
                       )}
                     </div>
@@ -359,7 +395,7 @@ export default function MusicTransfer() {
                 <span className="step-number" aria-hidden="true">02</span>
                 <div>
                   <h2 id="playlist-title">Välj en spellista</h2>
-                  <p>Välj en spellista som du äger eller samarbetar på.</p>
+                  <p>{reverse ? "Välj en spellista som du kan redigera i ditt Apple Music-bibliotek." : "Välj en spellista som du äger eller samarbetar på."}</p>
                 </div>
               </div>
               {playlistError && (
@@ -379,7 +415,7 @@ export default function MusicTransfer() {
                   <ListMusic size={20} aria-hidden="true" className="select-icon" />
                   <select
                     className="select-control"
-                    aria-label="Spotify-spellista"
+                    aria-label={`${sourceName}-spellista`}
                     value={playlistId}
                     disabled={!ready || !playlists?.length || Boolean(connecting) || previewBusy || copyBusy}
                     onChange={(event) => {
@@ -388,7 +424,7 @@ export default function MusicTransfer() {
                     }}
                   >
                     <option value="">
-                      {!ready ? "Anslut båda tjänsterna först" : playlistError ? "Det gick inte att hämta spellistor" : !playlists ? "Hämtar spellistor…" : playlists.length === 0 ? "Inga spellistor att visa" : "Välj en Spotify-spellista"}
+                      {needsSpotifyWrite ? "Ge Spotify skrivbehörighet först" : !ready ? "Anslut båda tjänsterna först" : playlistError ? "Det gick inte att hämta spellistor" : !playlists ? "Hämtar spellistor…" : playlists.length === 0 ? "Inga spellistor att visa" : `Välj en ${sourceName}-spellista`}
                     </option>
                     {playlists?.map((playlist) => <option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}
                   </select>
@@ -414,10 +450,11 @@ export default function MusicTransfer() {
               error={copyError}
               copy={() => void copyPlaylist()}
               demo={session?.demo ?? false}
+              targetName={targetName}
             />
             <div className="privacy-note">
               <span aria-hidden="true"><LockKeyhole size={17} /></span>
-              <p>Din spellista på Spotify förblir som den är. Vi kopierar låtreferenser.</p>
+              <p>Vi läser källspellistan i {sourceName} och kopierar låtreferenser till {targetName}.</p>
             </div>
           </div>
         </div>

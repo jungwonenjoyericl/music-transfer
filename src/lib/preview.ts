@@ -1,6 +1,6 @@
 import { matchTrack } from "./matching";
 import type { Track, TrackMatch } from "./types";
-import type { PreviewRow, SpotifySourceTrack } from "./workflow-types";
+import type { PreviewRow, SourceTrack } from "./workflow-types";
 
 export interface LookupTarget {
   byIsrc(isrc: string): Promise<Track[]>;
@@ -14,7 +14,7 @@ async function lookupMatch(track: Track, target: LookupTarget): Promise<TrackMat
   return matchTrack(track, [...byIsrc, ...await target.search(track)]);
 }
 
-export async function generatePreviewRows(sources: SpotifySourceTrack[], target: LookupTarget): Promise<PreviewRow[]> {
+export async function generatePreviewRows(sources: SourceTrack[], target: LookupTarget): Promise<PreviewRow[]> {
   const rows: PreviewRow[] = [];
   const matches = new Map<string, Promise<TrackMatch>>();
   const batchSize = 4;

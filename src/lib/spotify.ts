@@ -4,9 +4,10 @@ import {
   refreshSpotifySession,
   requireSpotifySession,
 } from "@/lib/spotify-auth";
-import type { SpotifyPlaylist, SpotifySourceTrack } from "@/lib/workflow-types";
-
-export { getSpotifyConnection } from "@/lib/spotify-auth";
+import type { LookupTarget } from "@/lib/preview";
+import type { TransferTarget } from "@/lib/transfer";
+import type { Track } from "@/lib/types";
+import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
 
 const spotifyApi = "https://api.spotify.com";
 const playlistsPath = "/v1/me/playlists";
@@ -25,6 +26,7 @@ interface SpotifyPlaylistData {
   images?: { url: string }[] | null;
   items?: { total?: number } | null;
   tracks?: { total?: number } | null;
+  external_urls?: { spotify?: string };
 }
 
 interface SpotifyItemData {
@@ -36,6 +38,8 @@ interface SpotifyItemData {
   external_ids?: { isrc?: string };
   album?: { name?: string };
   is_local?: boolean;
+  is_playable?: boolean;
+  restrictions?: { reason?: string };
 }
 
 interface SpotifyPlaylistItemData {
@@ -50,16 +54,22 @@ function spotifyUrl(path: string, search: Record<string, string> = {}) {
   return url;
 }
 
-async function spotifyGet(url: URL, accessToken: string): Promise<Response> {
+async function spotifyRequest(url: URL, accessToken: string, body?: object): Promise<Response> {
   try {
     return await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new AppError("Det gick inte att nå Spotify. Försök igen.", 502);
+    throw new AppError(body
+      ? "Spotify bekräftade inte skrivningen. Kontrollera spellistan i Spotify."
+      : "Det gick inte att nå Spotify. Försök igen.", 502);
   }
 }
 
@@ -81,7 +91,7 @@ async function readSpotifyResponse<T>(response: Response): Promise<T> {
 
 export async function verifySpotifyAccount(accessToken: string) {
   const profile = await readSpotifyResponse<{ id?: string }>(
-    await spotifyGet(spotifyUrl("/v1/me"), accessToken),
+    await spotifyRequest(spotifyUrl("/v1/me"), accessToken),
   );
   if (!profile.id) throw new AppError("Spotify kunde inte identifiera det anslutna kontot.", 502);
   return profile.id;
@@ -89,18 +99,41 @@ export async function verifySpotifyAccount(accessToken: string) {
 
 async function createSpotifyClient() {
   let session = await requireSpotifySession();
+  let refreshing: Promise<void> | undefined;
+
+  function refresh() {
+    refreshing ??= refreshSpotifySession(session).then((updated) => {
+      session = updated;
+    }).finally(() => { refreshing = undefined; });
+    return refreshing;
+  }
+
+  function send(url: URL, body?: object) {
+    if (body && !session.canWrite) {
+      throw new AppError("Anslut Spotify igen och godkänn att appen får skapa privata spellistor.", 403);
+    }
+    return spotifyRequest(url, session.accessToken, body);
+  }
+
+  async function request(url: URL, body?: object) {
+    if (session.accessExpiresAt <= Date.now() + 30_000) await refresh();
+    const accessToken = session.accessToken;
+    let response = await send(url, body);
+    if (response.status === 401) {
+      if (session.accessToken === accessToken) await refresh();
+      response = await send(url, body);
+      if (response.status === 401) await clearSpotifySession();
+    }
+    return response;
+  }
 
   return {
     userId: session.userId,
     async get<T>(url: URL) {
-      if (session.accessExpiresAt <= Date.now() + 30_000) session = await refreshSpotifySession(session);
-      let response = await spotifyGet(url, session.accessToken);
-      if (response.status === 401) {
-        session = await refreshSpotifySession(session);
-        response = await spotifyGet(url, session.accessToken);
-        if (response.status === 401) await clearSpotifySession();
-      }
-      return readSpotifyResponse<T>(response);
+      return readSpotifyResponse<T>(await request(url));
+    },
+    post(url: URL, body: object) {
+      return request(url, body);
     },
   };
 }
@@ -138,9 +171,9 @@ async function canSelectPlaylist(playlist: SpotifyPlaylistData, client: SpotifyC
   }
 }
 
-export async function getSpotifyPlaylists(): Promise<SpotifyPlaylist[]> {
+export async function getSpotifyPlaylists(): Promise<SourcePlaylist[]> {
   const client = await createSpotifyClient();
-  const playlists: SpotifyPlaylist[] = [];
+  const playlists: SourcePlaylist[] = [];
   for await (const page of spotifyPages<SpotifyPlaylistData>(client, spotifyUrl(playlistsPath, { limit: "50" }))) {
     for (const playlist of page) {
       if (!(await canSelectPlaylist(playlist, client))) continue;
@@ -150,7 +183,7 @@ export async function getSpotifyPlaylists(): Promise<SpotifyPlaylist[]> {
   return playlists;
 }
 
-function toPlaylist(playlist: SpotifyPlaylistData): SpotifyPlaylist {
+function toPlaylist(playlist: SpotifyPlaylistData): SourcePlaylist {
   return {
     id: playlist.id,
     name: playlist.name,
@@ -161,7 +194,7 @@ function toPlaylist(playlist: SpotifyPlaylistData): SpotifyPlaylist {
   };
 }
 
-async function findAccessiblePlaylist(client: SpotifyClient, playlistId: string): Promise<SpotifyPlaylist> {
+async function findAccessiblePlaylist(client: SpotifyClient, playlistId: string): Promise<SourcePlaylist> {
   for await (const page of spotifyPages<SpotifyPlaylistData>(client, spotifyUrl(playlistsPath, { limit: "50" }))) {
     const playlist = page.find((candidate) => candidate.id === playlistId);
     if (playlist && (playlist.owner?.id === client.userId || playlist.collaborative)) return toPlaylist(playlist);
@@ -170,7 +203,7 @@ async function findAccessiblePlaylist(client: SpotifyClient, playlistId: string)
   throw new AppError("Välj en Spotify-spellista som du äger eller samarbetar på.", 403);
 }
 
-function toSourceTrack(entry: SpotifyPlaylistItemData | null, index: number): SpotifySourceTrack {
+function toSourceTrack(entry: SpotifyPlaylistItemData | null, index: number): SourceTrack {
   const source = entry?.item === undefined ? entry?.track : entry.item;
   const artist = source?.artists?.map(({ name }) => name).filter(Boolean).join(", ") ?? "";
   return {
@@ -195,9 +228,64 @@ export async function readSpotifyPlaylist(playlistId: string) {
     limit: "50",
     additional_types: "track,episode",
   });
-  const tracks: SpotifySourceTrack[] = [];
+  const tracks: SourceTrack[] = [];
   for await (const page of spotifyPages<SpotifyPlaylistItemData | null>(client, first)) {
     for (const entry of page) tracks.push(toSourceTrack(entry, tracks.length));
   }
   return { playlist, tracks };
+}
+
+function spotifyCatalogTrack(item: SpotifyItemData): Track[] {
+  const { track, unavailable } = toSourceTrack({ item }, 0);
+  return unavailable || item.is_playable === false || item.restrictions?.reason ? [] : [track];
+}
+
+export async function spotifyLookupTarget(): Promise<LookupTarget> {
+  const client = await createSpotifyClient();
+
+  async function search(query: string) {
+    const { tracks } = await client.get<{ tracks?: SpotifyPage<SpotifyItemData> }>(
+      spotifyUrl("/v1/search", { q: query, type: "track", limit: "10" }),
+    );
+    return tracks?.items.flatMap(spotifyCatalogTrack) ?? [];
+  }
+
+  return {
+    async byIsrc(isrc) {
+      const code = isrc.toUpperCase().replace(/[-\s]/g, "");
+      if (!/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code)) return [];
+      const tracks = await search(`isrc:${code}`);
+      // A filtered result can omit external_ids in Spotify Development Mode.
+      return tracks.map((track) => ({ ...track, isrc: track.isrc ?? code }));
+    },
+    search: (track) => search(`${track.title} ${track.artist}`),
+  };
+}
+
+export async function spotifyTransferTarget(): Promise<TransferTarget> {
+  const client = await createSpotifyClient();
+  return {
+    async create(name) {
+      const payload = await readSpotifyResponse<SpotifyPlaylistData>(
+        await client.post(spotifyUrl(playlistsPath), { name, public: false }),
+      );
+      if (!payload.id || !/^[\da-zA-Z]{22}$/.test(payload.id)) {
+        throw new AppError("Spotify bekräftade inte att spellistan skapades. Kontrollera Spotify innan du försöker igen.", 502);
+      }
+      const value = payload.external_urls?.spotify;
+      const link = value && URL.canParse(value) ? new URL(value) : undefined;
+      const url = link?.origin === "https://open.spotify.com" ? link.href : undefined;
+      return { id: payload.id, url };
+    },
+    async append(playlistId, trackId) {
+      const response = await client.post(
+        spotifyUrl(`/v1/playlists/${encodeURIComponent(playlistId)}/items`),
+        { uris: [`spotify:track:${trackId}`] },
+      );
+      if ([400, 404, 409, 422].includes(response.status)) {
+        throw new AppError("Spotify kunde inte lägga till den här låten.", 422);
+      }
+      if (!response.ok) await readSpotifyResponse(response);
+    },
+  };
 }

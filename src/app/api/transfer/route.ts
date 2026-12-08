@@ -1,19 +1,23 @@
 import { addApplePlaylistTracks, createApplePlaylist } from "@/lib/apple";
 import { assertSameOrigin } from "@/lib/config";
 import { demoTransferTarget } from "@/lib/demo";
+import { defaultDirection, directions } from "@/lib/direction";
 import { AppError, errorResponse, jsonResponse, readJson } from "@/lib/errors";
 import { readPreview, setTransferState } from "@/lib/preview-store";
+import { spotifyTransferTarget } from "@/lib/spotify";
 import { copyPlaylist, prepareTransfer } from "@/lib/transfer";
-import { accountBinding, browserSessionId, requireSession } from "@/lib/workflow-session";
+import { assertDirectionAccess, browserSessionId, requireSession } from "@/lib/workflow-session";
 
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const apple = await requireSession();
+    const session = await requireSession();
     const { previewId, selections } = await readJson(request);
     if (typeof previewId !== "string") throw new AppError("Förhandsgranska spellistan före kopiering.");
 
-    const preview = readPreview(previewId, await browserSessionId(), accountBinding(apple?.token));
+    const preview = readPreview(previewId, await browserSessionId(), session.account);
+    const direction = preview.direction ?? defaultDirection;
+    assertDirectionAccess(session, direction);
     const items = prepareTransfer(preview.rows, selections);
     const selectionKey = JSON.stringify(items);
     if (preview.transfer.status !== "ready" && preview.transfer.selectionKey !== selectionKey) {
@@ -26,16 +30,21 @@ export async function POST(request: Request) {
 
     setTransferState(preview, { status: "running", selectionKey });
     try {
-      const result = await copyPlaylist(preview.playlist.name, items, apple ? {
-        create: (name) => createApplePlaylist(apple.token, name),
-        append: (id, trackId) => addApplePlaylistTracks(apple.token, id, [trackId]),
-      } : demoTransferTarget(preview.playlist.id));
+      const target = session.demo
+        ? demoTransferTarget(preview.playlist.id, direction)
+        : direction === "apple-to-spotify"
+          ? await spotifyTransferTarget()
+          : {
+            create: (name: string) => createApplePlaylist(session.apple.token, name),
+            append: (id: string, trackId: string) => addApplePlaylistTracks(session.apple.token, id, [trackId]),
+          };
+      const result = await copyPlaylist(preview.playlist.name, items, target);
       setTransferState(preview, { status: "completed", selectionKey, result });
       return jsonResponse(result);
     } catch (error) {
       // An upstream failure may happen after creation. The same confirmation must not create another playlist.
       const failure = error instanceof AppError ? error : new AppError(
-        "Kopieringen kunde inte bekräftas. Kontrollera Apple Music innan du försöker igen.",
+        `Kopieringen kunde inte bekräftas. Kontrollera ${directions[direction].targetName} innan du försöker igen.`,
         502,
       );
       setTransferState(preview, { status: "failed", selectionKey, error: failure });

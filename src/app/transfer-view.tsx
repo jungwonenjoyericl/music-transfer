@@ -89,7 +89,17 @@ export function PreviewTracks({
   );
 }
 
-function ResultSummary({ result, preview, demo }: { result: TransferResult; preview?: PreviewResponse; demo: boolean }) {
+function ResultSummary({
+  result,
+  preview,
+  demo,
+  targetName,
+}: {
+  result: TransferResult;
+  preview?: PreviewResponse;
+  demo: boolean;
+  targetName: string;
+}) {
   const titles = new Map(preview?.rows.map((row) => [row.position, row.track.title]));
   const title = result.failed === 0
     ? "Kopieringen är klar"
@@ -124,7 +134,7 @@ function ResultSummary({ result, preview, demo }: { result: TransferResult; prev
       )}
       {result.url && (
         <a className="button button-dark result-link" href={result.url} target="_blank" rel="noreferrer">
-          Öppna i Apple Music <ArrowUpRight size={17} aria-hidden="true" />
+          Öppna i {targetName} <ArrowUpRight size={17} aria-hidden="true" />
         </a>
       )}
     </section>
@@ -139,6 +149,7 @@ export function TransferSummary({
   error,
   copy,
   demo,
+  targetName,
 }: {
   preview?: PreviewResponse;
   result?: TransferResult;
@@ -147,8 +158,9 @@ export function TransferSummary({
   error: string;
   copy: () => void;
   demo: boolean;
+  targetName: string;
 }) {
-  if (result) return <ResultSummary result={result} preview={preview} demo={demo} />;
+  if (result) return <ResultSummary result={result} preview={preview} demo={demo} targetName={targetName} />;
 
   const selected = preview?.rows.filter((row) => row.selectedId !== null).length ?? 0;
   const skipped = (preview?.rows.length ?? 0) - selected;
@@ -175,7 +187,7 @@ export function TransferSummary({
       )}
       {error && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{error}</p>}
       <button className="button button-accent copy-button" type="button" disabled={selected === 0 || blocked || busy} onClick={copy}>
-        {busy ? <>Kopierar… <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Kopiera till Apple Music <ArrowUpRight size={17} aria-hidden="true" /></>}
+        {busy ? <>Kopierar… <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Kopiera till {targetName} <ArrowUpRight size={17} aria-hidden="true" /></>}
       </button>
       {preview && selected === 0 && preview.rows.length > 0 && (
         <p className="summary-caption">Välj minst en låt för att kopiera.</p>

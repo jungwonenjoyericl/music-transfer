@@ -62,10 +62,10 @@ export async function copyPlaylist(
     } catch (error) {
       const message = error instanceof AppError
         ? error.message
-        : "Apple Music bekräftade inte att låten lades till.";
+        : "Måltjänsten bekräftade inte att låten lades till.";
       result.failures.push({ position, message });
       if (!(error instanceof AppError) || error.status !== 422) {
-        blockedMessage = "Låten kunde inte kopieras eftersom Apple Music stoppade överföringen.";
+        blockedMessage = "Låten kunde inte kopieras eftersom överföringen avbröts.";
       }
     }
   }

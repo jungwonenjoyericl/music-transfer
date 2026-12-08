@@ -128,16 +128,37 @@ p {
 
 .hero-direction {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 8px 14px;
   color: #484033;
   font-size: 12px;
   font-weight: 720;
 }
 
-.hero-direction svg {
-  margin-inline: 3px;
+.direction-label,
+.direction-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.direction-label svg {
   color: #746455;
+}
+
+.direction-switch {
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid #dcbba8;
+  border-radius: 999px;
+  background: #fff3e9;
+  color: #573826;
+  font-weight: inherit;
+}
+
+.direction-switch:hover:not(:disabled) {
+  background: #fffaf5;
 }
 
 .direction-dot {

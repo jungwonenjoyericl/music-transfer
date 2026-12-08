@@ -1,6 +1,7 @@
+import type { TransferDirection } from "./direction";
 import type { MatchStatus, Track } from "./types";
 
-export interface SpotifyPlaylist {
+export interface SourcePlaylist {
   id: string;
   name: string;
   description?: string;
@@ -9,7 +10,7 @@ export interface SpotifyPlaylist {
   artworkUrl?: string;
 }
 
-export interface SpotifySourceTrack {
+export interface SourceTrack {
   track: Track;
   unavailable?: boolean;
 }
@@ -17,6 +18,7 @@ export interface SpotifySourceTrack {
 export interface SessionStatus {
   demo: boolean;
   spotifyConnected: boolean;
+  spotifyCanWrite: boolean;
   appleConnected: boolean;
 }
 
@@ -30,7 +32,8 @@ export interface PreviewRow {
 
 export interface PreviewResponse {
   previewId: string;
-  playlist: SpotifyPlaylist;
+  direction: TransferDirection;
+  playlist: SourcePlaylist;
   rows: PreviewRow[];
 }
 

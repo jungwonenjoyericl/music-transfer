@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
+import { defaultDirection, parseDirection, type TransferDirection } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
 
 const spotifyAccounts = "https://accounts.spotify.com";
@@ -8,7 +9,16 @@ const stateCookie = "musictransfer-spotify-state";
 const sessionCookie = "musictransfer-spotify-session";
 const callbackPath = "/api/spotify/callback";
 const sessionSeconds = 24 * 60 * 60;
-const scopes = ["playlist-read-private", "playlist-read-collaborative"];
+const readScopes = ["playlist-read-private", "playlist-read-collaborative"];
+const writeScope = "playlist-modify-private";
+
+function spotifyScopes(direction: TransferDirection): string[] {
+  return direction === "apple-to-spotify" ? [...readScopes, writeScope] : readScopes;
+}
+
+function grantedScopes(scope?: string): string[] {
+  return scope?.split(/\s+/) ?? [];
+}
 
 interface SpotifyTokenResponse {
   access_token: string;
@@ -23,6 +33,7 @@ interface SpotifySession {
   refreshToken: string;
   accessExpiresAt: number;
   sessionExpiresAt: number;
+  canWrite?: boolean;
 }
 
 function spotifyCredentials() {
@@ -80,7 +91,8 @@ export async function clearSpotifySession() {
 }
 
 export async function getSpotifyConnection() {
-  return Boolean(await getSpotifySession());
+  const session = await getSpotifySession();
+  return session ? { userId: session.userId, canWrite: session.canWrite === true } : null;
 }
 
 export async function requireSpotifySession() {
@@ -89,16 +101,16 @@ export async function requireSpotifySession() {
   return session;
 }
 
-export async function startSpotifyAuthorization() {
+export async function startSpotifyAuthorization(direction: TransferDirection) {
   const { clientId } = spotifyCredentials();
-  const state = randomBytes(32).toString("base64url");
+  const state = `${randomBytes(32).toString("base64url")}.${direction}`;
   (await cookies()).set(stateCookie, state, { ...cookieOptions(callbackPath), maxAge: 10 * 60 });
 
   const url = new URL("/authorize", spotifyAccounts);
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    scope: scopes.join(" "),
+    scope: spotifyScopes(direction).join(" "),
     redirect_uri: callbackUrl(),
     state,
   }).toString();
@@ -109,11 +121,12 @@ export async function consumeSpotifyState(state: string | null) {
   const jar = await cookies();
   const storedState = jar.get(stateCookie)?.value;
   jar.set(stateCookie, "", { ...cookieOptions(callbackPath), maxAge: 0 });
-  if (!state || !storedState) return false;
+  if (!state || !storedState) return;
 
   const expected = Buffer.from(storedState);
   const actual = Buffer.from(state);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return;
+  return parseDirection(storedState.split(".")[1]) ?? defaultDirection;
 }
 
 async function requestSpotifyToken(params: URLSearchParams): Promise<SpotifyTokenResponse> {
@@ -149,15 +162,15 @@ async function requestSpotifyToken(params: URLSearchParams): Promise<SpotifyToke
   return token;
 }
 
-export async function exchangeSpotifyCode(code: string) {
+export async function exchangeSpotifyCode(code: string, direction: TransferDirection) {
   const token = await requestSpotifyToken(new URLSearchParams({
     grant_type: "authorization_code",
     code,
     redirect_uri: callbackUrl(),
   }));
-  const grantedScopes = token.scope?.split(/\s+/) ?? [];
-  if (!scopes.every((scope) => grantedScopes.includes(scope))) {
-    throw new AppError("Spotify gav inte behörighet att läsa spellistorna.", 403);
+  const granted = grantedScopes(token.scope);
+  if (!spotifyScopes(direction).every((scope) => granted.includes(scope))) {
+    throw new AppError("Spotify gav inte den behörighet som överföringen kräver.", 403);
   }
   if (!token.refresh_token) throw new AppError("Spotify skickade ett oväntat svar vid anslutning.", 502);
   return { ...token, refresh_token: token.refresh_token };
@@ -174,6 +187,7 @@ export async function saveSpotifyConnection(
     refreshToken: token.refresh_token,
     accessExpiresAt: now + token.expires_in * 1000,
     sessionExpiresAt: now + sessionSeconds * 1000,
+    canWrite: grantedScopes(token.scope).includes(writeScope),
   });
 }
 
@@ -187,6 +201,7 @@ export async function refreshSpotifySession(session: SpotifySession) {
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? session.refreshToken,
     accessExpiresAt: Date.now() + token.expires_in * 1000,
+    canWrite: token.scope === undefined ? session.canWrite : grantedScopes(token.scope).includes(writeScope),
   };
   await writeSpotifySession(refreshed);
   return refreshed;
