@@ -115,18 +115,25 @@ test("demo HTTP workflows in both directions, including manual matching and rest
     const statusPath = `/api/transfer?previewId=${previewId}`;
     await request("/api/transfer", { previewId }, 404);
     assert.deepEqual(rows.map(({ position }) => position), Array.from({ length: rows.length }, (_, position) => position));
-    const missing = rows.find((row) => row.track.title === "Där vi väntar");
-    assert.equal(missing.status, "missing");
-    assert.deepEqual(missing.candidates, []);
-    const { matches } = await request("/api/preview/search", { previewId, position: missing.position, query: "Linnea Hav" });
+    const suggested = rows.find((row) => row.track.title === "Där vi väntar");
+    assert.equal(suggested.status, "uncertain");
+    assert.equal(suggested.selectedId, null);
+    const [closest] = suggested.candidates;
+    assert.equal(closest.id, resultId);
+    const clip = await fetch(new URL(closest.previewUrl, origin), { signal: AbortSignal.timeout(5000) });
+    assert.equal(clip.status, 200);
+    assert.match(clip.headers.get("Content-Type"), /^audio\/mpeg/);
+    assert.ok((await clip.arrayBuffer()).byteLength > 1000);
+    const { matches } = await request("/api/preview/search", { previewId, position: suggested.position, query: "Linnea Hav" });
     assert.deepEqual(matches.map(({ id }) => id), [resultId]);
+    assert.equal(matches[0].previewUrl, closest.previewUrl);
 
     const defaults = rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
     await request("/api/transfer", {
       previewId,
       selections: defaults.map((item, index) => index === 0 ? { ...item, trackId: resultId } : item),
     }, 400);
-    const selections = defaults.map((item) => item.position === missing.position ? { ...item, trackId: resultId } : item);
+    const selections = defaults.map((item) => item.position === suggested.position ? { ...item, trackId: resultId } : item);
     const confirmation = { previewId, selections };
     const confirmed = await request("/api/transfer", confirmation);
     assert.equal(confirmed.state, "pending");
@@ -152,7 +159,7 @@ test("demo HTTP workflows in both directions, including manual matching and rest
     assert.equal(result.copied + result.skipped, rows.length);
     assert.deepEqual((await request("/api/transfer", confirmation)).result, result);
     await request("/api/transfer", { previewId, selections: defaults }, 409);
-    await request("/api/preview/search", { previewId, position: missing.position, query: "Linnea Hav" }, 409);
+    await request("/api/preview/search", { previewId, position: suggested.position, query: "Linnea Hav" }, 409);
 
     const partial = await request("/api/preview", { playlistId: failing, direction });
     const pending = await request("/api/transfer", {

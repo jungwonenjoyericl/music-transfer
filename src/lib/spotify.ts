@@ -5,6 +5,7 @@ import {
   requireSpotifySession,
 } from "@/lib/spotify-auth";
 import type { LookupTarget } from "@/lib/preview";
+import { providerHttpsUrl } from "@/lib/provider-url";
 import { rateLimitRetryAt, WriteRejected, type TransferTarget } from "@/lib/transfer";
 import type { Track } from "@/lib/types";
 import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
@@ -40,6 +41,7 @@ interface SpotifyItemData {
   is_local?: boolean;
   is_playable?: boolean;
   restrictions?: { reason?: string };
+  preview_url?: string | null;
 }
 
 interface SpotifyPlaylistItemData {
@@ -253,7 +255,12 @@ export async function readSpotifyPlaylist(playlistId: string) {
 
 function spotifyCatalogTrack(item: SpotifyItemData): Track[] {
   const { track, unavailable } = toSourceTrack({ item }, 0);
-  return unavailable || item.is_playable === false || item.restrictions?.reason ? [] : [track];
+  if (unavailable || item.is_playable === false || item.restrictions?.reason) return [];
+  return [{
+    ...track,
+    previewUrl: providerHttpsUrl(item.preview_url, ["p.scdn.co", "audio-ak-spotify-com.akamaized.net"]),
+    providerUrl: /^[a-z\d]{22}$/i.test(track.id) ? `https://open.spotify.com/track/${track.id}` : undefined,
+  }];
 }
 
 export async function spotifyLookupTarget(): Promise<LookupTarget> {

@@ -1,5 +1,6 @@
 import { createPrivateKey, sign } from "node:crypto";
 import { AppError } from "@/lib/errors";
+import { providerHttpsUrl } from "@/lib/provider-url";
 import { rateLimitRetryAt, WriteRejected } from "@/lib/transfer";
 import type { Track } from "@/lib/types";
 import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
@@ -15,6 +16,8 @@ type AppleSong = {
     albumName?: string;
     durationInMillis?: number;
     isrc?: string;
+    previews?: { url?: string }[];
+    url?: string;
     playParams?: { catalogId?: string };
   };
 };
@@ -141,6 +144,10 @@ function toTrack({ id, attributes }: AppleSong): Track | undefined {
     durationMs: attributes.durationInMillis ?? null,
     isrc: attributes.isrc,
     album: attributes.albumName,
+    previewUrl: attributes.previews?.map(({ url }) => providerHttpsUrl(url, [
+      "audio-ssl.itunes.apple.com", "audio.itunes.apple.com", "audio-ssl.mzstatic.com", "audio.mzstatic.com",
+    ])).find(Boolean),
+    providerUrl: appleMusicUrl(attributes.url),
   };
 }
 
@@ -166,13 +173,8 @@ export async function searchAppleTracks(storefront: string, query: string): Prom
   return toTracks(payload.results?.songs?.data ?? []);
 }
 
-function playlistUrl(value: string | undefined): string | undefined {
-  if (!value || !URL.canParse(value)) return;
-  const url = new URL(value);
-  if (url.protocol === "https:" && ["music.apple.com", "geo.music.apple.com"].includes(url.hostname)) {
-    return url.href;
-  }
-  return undefined;
+function appleMusicUrl(value: string | undefined): string | undefined {
+  return providerHttpsUrl(value, ["music.apple.com", "geo.music.apple.com"]);
 }
 
 export async function createApplePlaylist(token: string, name: string): Promise<{ id: string; url?: string }> {
@@ -184,7 +186,7 @@ export async function createApplePlaylist(token: string, name: string): Promise<
   if (!playlist?.id) {
     throw new AppError("Apple Music bekräftade inte att spellistan skapades. Kontrollera biblioteket innan du försöker igen.", 502);
   }
-  const url = playlistUrl(playlist.attributes?.url);
+  const url = appleMusicUrl(playlist.attributes?.url);
   return { id: playlist.id, ...(url ? { url } : {}) };
 }
 

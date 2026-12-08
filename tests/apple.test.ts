@@ -6,6 +6,7 @@ import {
   createApplePlaylist,
   getApplePlaylists,
   readApplePlaylist,
+  searchAppleTracks,
   verifyAppleMusicUserToken,
 } from "../src/lib/apple";
 
@@ -75,6 +76,22 @@ test("creates an Apple library playlist and appends ordered song references", as
   ]);
 });
 
+test("returns only an Apple Music clip and song link from the catalog response", async (context) => {
+  const clip = "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview/test.m4a";
+  const link = "https://music.apple.com/se/song/test/123";
+  const attributes = { name: "Test", artistName: "Signe", url: link };
+  context.mock.method(globalThis, "fetch", async () => Response.json({
+    results: { songs: { data: [
+      { id: "123", attributes: { ...attributes, previews: [{ url: "https://example.com/audio" }, { url: clip }] } },
+      { id: "456", attributes: { ...attributes, url: "https://music.apple.com.example.com/song/test", previews: [{ url: "http://audio-ssl.itunes.apple.com/test" }] } },
+    ] } },
+  }));
+  const [withClip, withoutClip] = await searchAppleTracks("se", "Test Signe");
+  assert.equal(withClip.previewUrl, clip);
+  assert.equal(withClip.providerUrl, link);
+  assert.equal(withoutClip.previewUrl, undefined);
+  assert.equal(withoutClip.providerUrl, undefined);
+});
 test("reads editable Apple library playlists and enriches songs without changing source order", async (context) => {
   const playlist = { id: "p.editable", type: "library-playlists", attributes: { name: "Studiofavoriter", canEdit: true } };
   const followed = { ...playlist, id: "p.followed", attributes: { name: "Följd spellista", canEdit: false } };

@@ -9,8 +9,10 @@ import {
   Search,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { directions } from "@/lib/direction";
 import type { Track } from "@/lib/types";
 import type { PreviewResponse, TransferProgress } from "@/lib/workflow-types";
+import { CandidatePreview, candidateDetails, durationLabel, type PreviewPlayback } from "./candidate-preview";
 
 type PreviewRow = PreviewResponse["rows"][number];
 
@@ -21,24 +23,18 @@ const matchLabels: Record<PreviewRow["status"], string> = {
   unavailable: "Otillgänglig",
 };
 
-function durationLabel(durationMs: number | null) {
-  if (durationMs === null) return "";
-  const seconds = Math.round(durationMs / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-function candidateDetails(track: Track): string {
-  return [track.album, durationLabel(track.durationMs)].filter(Boolean).join(" · ");
-}
-
 function TrackSearch({
   row,
   locked,
+  targetName,
+  playback,
   search,
   choose,
 }: {
   row: PreviewRow;
   locked: boolean;
+  targetName: string;
+  playback: PreviewPlayback;
   search: (query: string, signal: AbortSignal) => Promise<Track[]>;
   choose: (candidate: Track) => void;
 }) {
@@ -101,14 +97,74 @@ function TrackSearch({
         <ul className="search-matches" aria-label="Sökresultat">
           {matches.map((candidate) => (
             <li key={candidate.id}>
-              <button type="button" className="search-match" disabled={locked} onClick={() => choose(candidate)}>
-                <strong>{candidate.title} – {candidate.artist}</strong>
-                <span>{candidateDetails(candidate)}</span>
-              </button>
+              <CandidatePreview
+                track={candidate}
+                scope={`search-${row.position}`}
+                targetName={targetName}
+                playback={playback}
+                selected={row.selectedId === candidate.id}
+                locked={locked}
+                onChoose={() => choose(candidate)}
+              />
             </li>
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+function VersionChoice({
+  row,
+  locked,
+  targetName,
+  playback,
+  choose,
+}: {
+  row: PreviewRow;
+  locked: boolean;
+  targetName: string;
+  playback: PreviewPlayback;
+  choose: (candidateId: string) => void;
+}) {
+  const [listened, setListened] = useState<{ id: string; selectedId: string | null }>();
+  const closest = row.status === "missing" ? undefined : row.candidates[0];
+  const inspectedId = listened?.selectedId === row.selectedId ? listened.id : row.selectedId;
+  const candidate = row.candidates.find(({ id }) => id === inspectedId) ?? row.candidates[0];
+
+  return (
+    <div className="version-choice">
+      {row.candidates.length > 1 ? (
+        <div className="version-picker">
+          <label htmlFor={`listen-version-${row.position}`}>Version att lyssna på</label>
+          <div className="select-shell">
+            <select
+              id={`listen-version-${row.position}`}
+              className="select-control"
+              value={candidate.id}
+              onChange={(event) => setListened({ id: event.target.value, selectedId: row.selectedId })}
+            >
+              {row.candidates.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.id === closest?.id ? "Närmaste version · " : ""}{item.title} – {item.artist}
+                  {candidateDetails(item) && ` (${candidateDetails(item)})`}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={15} aria-hidden="true" className="select-chevron" />
+          </div>
+        </div>
+      ) : <p className="version-label">{closest ? "Närmaste version" : "Manuellt sökresultat"}</p>}
+      <CandidatePreview
+        key={candidate.id}
+        track={candidate}
+        scope={`suggested-${row.position}`}
+        targetName={targetName}
+        playback={playback}
+        selected={row.selectedId === candidate.id}
+        locked={locked}
+        onChoose={() => choose(candidate.id)}
+      />
     </div>
   );
 }
@@ -128,9 +184,24 @@ export function PreviewTracks({
 }) {
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [searchPosition, setSearchPosition] = useState<number>();
+  const [activeEmbed, setActiveEmbed] = useState<string>();
+  const activeAudio = useRef<HTMLAudioElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
+  const { targetName } = directions[preview.direction];
   const issues = preview.rows.filter(({ status }) => status === "uncertain" || status === "missing");
   const visibleRows = issuesOnly ? issues : preview.rows;
+  const playback: PreviewPlayback = {
+    activeEmbed,
+    startAudio(audio) {
+      if (activeAudio.current !== audio) activeAudio.current?.pause();
+      activeAudio.current = audio;
+      setActiveEmbed(undefined);
+    },
+    toggleEmbed(id) {
+      activeAudio.current?.pause();
+      setActiveEmbed((current) => current === id ? undefined : id);
+    },
+  };
 
   return (
     <section className="panel preview-panel" aria-labelledby="preview-title">
@@ -138,7 +209,7 @@ export function PreviewTracks({
         <span className="step-number" aria-hidden="true">03</span>
         <div>
           <h2 id="preview-title" tabIndex={-1}>Granska låtträffar</h2>
-          <p>Kontrollera osäkra träffar och välj en version eller hoppa över låten.</p>
+          <p>Lyssna på osäkra träffar och välj vilka versioner du vill kopiera.</p>
         </div>
       </div>
       <div className="review-playlist">
@@ -163,6 +234,8 @@ export function PreviewTracks({
           {visibleRows.map((row) => {
             const duration = durationLabel(row.track.durationMs);
             const searchOpen = searchPosition === row.position;
+            const reviewVersion = row.status !== "confident" && row.status !== "unavailable";
+            const chosen = row.candidates.find(({ id }) => id === row.selectedId);
             return (
               <li className="track-row" key={row.position}>
                 <span className="track-position" aria-hidden="true">{String(row.position + 1).padStart(2, "0")}</span>
@@ -172,7 +245,7 @@ export function PreviewTracks({
                 </div>
                 <span className={`match-badge match-${row.status}`}><i aria-hidden="true" />{matchLabels[row.status]}</span>
                 <div className="track-actions">
-                  {row.candidates.length > 0 ? (
+                  {!reviewVersion && row.candidates.length > 0 ? (
                     <div className="select-shell track-picker">
                       <select
                         className="select-control"
@@ -193,6 +266,10 @@ export function PreviewTracks({
                       </select>
                       <ChevronDown size={15} aria-hidden="true" className="select-chevron" />
                     </div>
+                  ) : chosen ? (
+                    <button className="text-button track-choice-clear" disabled={locked} type="button" onClick={() => onSelect(row.position, null)}>
+                      Hoppa över i stället
+                    </button>
                   ) : <span className="skip-label">Hoppas över</span>}
                   {row.status !== "unavailable" && (
                     <button
@@ -211,10 +288,21 @@ export function PreviewTracks({
                     </button>
                   )}
                 </div>
+                {reviewVersion && row.candidates.length > 0 && (
+                  <VersionChoice
+                    row={row}
+                    locked={locked}
+                    targetName={targetName}
+                    playback={playback}
+                    choose={(candidateId) => onSelect(row.position, candidateId)}
+                  />
+                )}
                 {searchOpen && (
                   <TrackSearch
                     row={row}
                     locked={locked}
+                    targetName={targetName}
+                    playback={playback}
                     search={(query, signal) => onSearch(row.position, query, signal)}
                     choose={(candidate) => {
                       onChooseMatch(row.position, candidate);

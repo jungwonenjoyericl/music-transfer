@@ -1,7 +1,7 @@
 import type { Track, TrackMatch } from "./types";
 
 const durationToleranceMs = 2_500;
-const versionLabel = /\b(?:live|remix(?:ed|es)?|cover|karaoke|tribute|acoustic|instrumental|demo|radio edit|extended mix|club mix|sped up|slowed(?: down)?|remaster(?:ed)?|re[ -]?record(?:ed|ing)?)\b/iu;
+const versionLabel = /\b(?:live|remix(?:ed|es)?|cover|karaoke|tribute|acoustic|akustisk|konsertversion|instrumental|demo|radio edit|extended mix|club mix|sped up|slowed(?: down)?|remaster(?:ed)?|re[ -]?record(?:ed|ing)?)\b/iu;
 const titleQualifier = /(?:\(([^()]*)\)|\[([^[\]]*)\]|\s[-–—]\s(.+))/gu;
 const versionSuffix = /(?:\(([^()]*)\)|\[([^[\]]*)\]|\s[-–—]\s((?:(?!\s[-–—]\s).)+))\s*$/u;
 const featuredArtist = /^(?:feat\.?|featuring|ft\.?)\s/iu;
@@ -81,12 +81,20 @@ function durationDifference(source: Track, candidate: Track): number {
   return Math.abs(source.durationMs - candidate.durationMs);
 }
 
+function titleOverlap(left: string, right: string): number {
+  const first = new Set(left.split(" ").filter(Boolean));
+  const second = new Set(right.split(" ").filter(Boolean));
+  const shared = [...first].filter((word) => second.has(word)).length;
+  return shared >= 3 ? shared / Math.max(first.size, second.size) : 0;
+}
+
 interface RankedCandidate {
   track: Track;
   isrcMatch: boolean;
   confident: boolean;
   sameTitle: boolean;
   sameArtist: boolean;
+  overlap: number;
   difference: number;
 }
 
@@ -96,6 +104,7 @@ function compareCandidates(left: RankedCandidate, right: RankedCandidate): numbe
     Number(right.confident) - Number(left.confident) ||
     Number(right.sameArtist) - Number(left.sameArtist) ||
     Number(right.sameTitle) - Number(left.sameTitle) ||
+    right.overlap - left.overlap ||
     (left.difference < right.difference ? -1 : Number(left.difference > right.difference))
   );
 }
@@ -108,10 +117,9 @@ export function matchTrack(source: Track, candidates: readonly Track[]): TrackMa
     const candidate = describeTrack(track);
     const isrcMatch = original.isrc !== undefined && original.isrc === candidate.isrc;
     const sameTitle = original.titleKey !== "" && original.titleKey === candidate.titleKey;
-
-    if (!isrcMatch && !sameTitle) continue;
-
     const sameArtist = original.artistKey !== "" && original.artistKey === candidate.artistKey;
+    const overlap = !sameTitle && sameArtist ? titleOverlap(original.titleKey, candidate.titleKey) : 0;
+    if (!isrcMatch && !sameTitle && overlap < 0.75) continue;
     const difference = durationDifference(source, track);
     const conflictingIsrc = original.isrc !== undefined && candidate.isrc !== undefined && !isrcMatch;
     const confident =
@@ -122,7 +130,7 @@ export function matchTrack(source: Track, candidates: readonly Track[]): TrackMa
       !candidate.version &&
       !conflictingIsrc;
 
-    ranked.push({ track, isrcMatch, confident, sameTitle, sameArtist, difference });
+    ranked.push({ track, isrcMatch, confident, sameTitle, sameArtist, overlap, difference });
   }
 
   const seen = new Set<string>();

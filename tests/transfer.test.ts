@@ -96,6 +96,21 @@ function response(rows: PreviewResponse["rows"] = []): PreviewResponse {
   };
 }
 
+test("offers a playable result from the broader search without selecting it", async () => {
+  const candidate = { ...missing, id: "alternate", previewUrl: "/previews/alternate.mp3" };
+  const queries: string[] = [];
+  const [row] = await generatePreviewRows([{ track: missing }], {
+    async byIsrc() { return []; },
+    async search(query) {
+      queries.push(query);
+      return query === missing.title ? [candidate] : [];
+    },
+  });
+  assert.deepEqual(queries, [`${missing.title} ${missing.artist}`, missing.title]);
+  assert.equal(row.status, "uncertain");
+  assert.equal(row.selectedId, null);
+  assert.deepEqual(row.candidates, [candidate]);
+});
 test("copies only after confirmation, preserving source positions and repeated tracks", async () => {
   const calls: string[][] = [];
   const writes: string[] = [];

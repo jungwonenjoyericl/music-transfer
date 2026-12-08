@@ -5,6 +5,8 @@ export interface Track {
   durationMs: number | null;
   isrc?: string;
   album?: string;
+  previewUrl?: string;
+  providerUrl?: string;
 }
 
 export type MatchStatus = "confident" | "uncertain" | "missing";

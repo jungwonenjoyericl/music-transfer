@@ -17,7 +17,7 @@ npm run dev
 - **Spotify → Apple Music:** Välj **Kvällsskiftet**. **Nattbussen hem** visar ett delvis misslyckat resultat.
 - **Apple Music → Spotify:** Klicka på **Byt riktning** och välj **Studiofavoriter**. **Sena tåget** visar ett delvis misslyckat resultat.
 
-Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att bara visa träffarna som behöver granskas. Med **Sök manuellt** kan du söka efter en annan titel eller artist och välja från måltjänstens katalog. Prova att söka på **Linnea Hav** för låten **Där vi väntar**. Klicka på **Kopiera** när låtvalen är klara. Demoläget använder lokal exempeldata.
+Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att visa låtar som behöver granskas. Prova **Så nära** och lyssna på de två demoklippen. Klicka på **Välj till spellistan** för den version du vill ha. Med **Sök manuellt** kan du också söka efter en annan titel eller artist och lyssna på träffarna. Klicka på **Kopiera** när låtvalen är klara. Demoläget använder exempeldata och egna instrumentala klipp.
 
 ## Anslut riktiga konton
 
@@ -40,6 +40,7 @@ Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att bar
 ### Gemensamt för båda riktningarna
 
 - Utan matchande ISRC kräver automatiskt val en entydig träff på normaliserad titel och artist, högst 2,5 sekunders skillnad i speltid och inga tydliga tecken på en alternativ version. Osäkra träffar börjar som överhoppade och kan väljas manuellt. Lokala Spotify-filer, poddavsnitt, musikvideor och poster utan läsbara låtdata hoppas över.
+- För osäkra träffar visas närmaste version först. Spelaren använder klippet från måltjänsten när katalogen lämnar ut ett. När Spotify saknar en klipplänk kan användaren öppna Spotifys inbäddade spelare för samma spår.
 - Låtar skrivs i ordning i grupper om högst 50 låtar. När måltjänsten avvisar hela gruppen på grund av ogiltiga låtreferenser prövar appen gruppen låt för låt. Vid en anropsbegränsning sparas steget så att kopieringen kan fortsätta efter väntetiden som tjänsten anger.
 - Förhandsgranskningar sparas i SQLite i 30 minuter och påbörjade kopieringar i upp till 24 timmar efter senaste uppdatering. Länken i adressfältet öppnar statusen i samma webbläsarsession med samma anslutna konton. **Fortsätt kopiera** fortsätter från senaste bekräftade steg och återanvänder den skapade spellistan. Om ett skrivsvar uteblir visas vilka delresultat som är bekräftade och hur många låtar som behöver kontrolleras i måltjänsten.
 - Databasen ligger som standard i `.data/music-transfer.sqlite`. Sätt `MUSIC_TRANSFER_DB_PATH` till en sökväg på en beständig volym i drift. Alla processer som hanterar samma kopieringar behöver använda samma SQLite-fil.

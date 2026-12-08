@@ -1,3 +1,4 @@
+import { AppError } from "./errors";
 import { matchTrack } from "./matching";
 import type { Track, TrackMatch } from "./types";
 import type { PreviewRow, SourceTrack } from "./workflow-types";
@@ -11,7 +12,17 @@ async function lookupMatch(track: Track, target: LookupTarget): Promise<TrackMat
   const byIsrc = track.isrc ? await target.byIsrc(track.isrc) : [];
   const exactMatch = matchTrack(track, byIsrc);
   if (exactMatch.status === "confident") return exactMatch;
-  return matchTrack(track, [...byIsrc, ...await target.search(`${track.title} ${track.artist}`)]);
+  const match = matchTrack(track, [...byIsrc, ...await target.search(`${track.title} ${track.artist}`)]);
+  if (match.status !== "missing" || !track.artist.trim()) return match;
+
+  // A broader search can suggest a version, but only the listener can approve it.
+  try {
+    const fallback = matchTrack(track, await target.search(track.title));
+    return fallback.candidates.length > 0 ? { ...fallback, status: "uncertain", selectedId: null } : match;
+  } catch (error) {
+    if (error instanceof AppError && (error.status === 429 || error.status >= 500)) return match;
+    throw error;
+  }
 }
 
 export async function generatePreviewRows(sources: SourceTrack[], target: LookupTarget): Promise<PreviewRow[]> {

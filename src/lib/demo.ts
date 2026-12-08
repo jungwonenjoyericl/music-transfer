@@ -38,13 +38,25 @@ function demoCatalog(provider: string): Track[] {
     switch (track.id) {
       case "04":
         return [
-          { ...destination, title: "Så nära (Live)", album: "Live på Fylkingen", durationMs: 216_000 },
-          { ...destination, id: `${destination.id}-acoustic`, title: "Så nära (Acoustic)", album: "Stillsamma versioner", durationMs: 197_000 },
+          {
+            ...destination, title: "Så nära (Live)", album: "Live på Fylkingen", durationMs: 216_000,
+            previewUrl: "/previews/sa-nara-live.mp3",
+          },
+          {
+            ...destination, id: `${destination.id}-acoustic`, title: "Så nära (Acoustic)", album: "Stillsamma versioner",
+            durationMs: 197_000, previewUrl: "/previews/sa-nara-acoustic.mp3",
+          },
         ];
       case "07":
-        return [{ ...destination, title: "Ingen sover än (Remix)", album: "Över taken (Remixer)", durationMs: 210_000 }];
+        return [{
+          ...destination, title: "Ingen sover än (Remix)", album: "Över taken (Remixer)", durationMs: 210_000,
+          previewUrl: "/previews/ingen-sover-an-remix.mp3",
+        }];
       case "09":
-        return [{ ...destination, title: "Väntar här (Akustisk)", durationMs: 205_000 }];
+        return [{
+          ...destination, title: "Där vi väntar än (Akustisk)", durationMs: 205_000,
+          previewUrl: "/previews/dar-vi-vantar-an.mp3",
+        }];
       case "10":
         return [];
       default:
