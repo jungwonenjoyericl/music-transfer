@@ -1,7 +1,8 @@
 import { directions, type TransferDirection } from "./direction";
 import { AppError } from "./errors";
+import { normalizeText } from "./matching";
 import type { LookupTarget } from "./preview";
-import type { TransferTarget } from "./transfer";
+import { WriteRejected, type TransferTarget } from "./transfer";
 import type { Track } from "./types";
 import type { SourcePlaylist, SourceTrack } from "./workflow-types";
 
@@ -43,6 +44,7 @@ function demoCatalog(provider: string): Track[] {
       case "07":
         return [{ ...destination, title: "Ingen sover än (Remix)", album: "Över taken (Remixer)", durationMs: 210_000 }];
       case "09":
+        return [{ ...destination, title: "Väntar här (Akustisk)", durationMs: 205_000 }];
       case "10":
         return [];
       default:
@@ -106,8 +108,13 @@ export function demoLookupTarget(direction: TransferDirection): LookupTarget {
     async byIsrc(isrc) {
       return catalog.filter((track) => track.isrc === isrc);
     },
-    async search(track) {
-      return catalog.filter((candidate) => candidate.title.startsWith(track.title));
+    async search(query) {
+      const terms = normalizeText(query).split(" ").filter(Boolean);
+      if (terms.length === 0) return [];
+      return catalog.filter((candidate) => {
+        const text = normalizeText(`${candidate.title} ${candidate.artist} ${candidate.album ?? ""}`);
+        return terms.every((term) => text.includes(term));
+      }).slice(0, 10);
     },
   };
 }
@@ -119,9 +126,9 @@ export function demoTransferTarget(playlistId: string, direction: TransferDirect
     async create() {
       return { id: `demo-${provider}-playlist` };
     },
-    async append(_id, trackId) {
-      if (playlistId === failingList && trackId === `${provider}-06`) {
-        throw new AppError(`Demoläget simulerade att ${directions[direction].targetName} avvisade låten.`, 422);
+    async append(_id, trackIds) {
+      if (playlistId === failingList && trackIds.includes(`${provider}-06`)) {
+        throw new WriteRejected(`Demoläget simulerade att ${directions[direction].targetName} avvisade låten.`, 422);
       }
     },
   };

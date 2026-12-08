@@ -1,10 +1,52 @@
 import { AppError } from "./errors";
-import type { PreviewRow, TransferItem, TransferResult } from "./workflow-types";
+import type { PreviewResponse, PreviewRow, TransferItem, TransferProgress } from "./workflow-types";
+
+interface DestinationPlaylist {
+  id: string;
+  url?: string;
+}
 
 export interface TransferTarget {
-  create(name: string): Promise<{ id: string; url?: string }>;
-  append(playlistId: string, trackId: string): Promise<void>;
+  create(name: string): Promise<DestinationPlaylist>;
+  append(playlistId: string, trackIds: string[]): Promise<void>;
 }
+
+// Only use this for a response that establishes that the write was rejected.
+export class WriteRejected extends AppError {
+  constructor(message: string, status: number, readonly retryAt?: number) {
+    super(message, status);
+  }
+}
+
+export function rateLimitRetryAt(response: Response, now = Date.now()): number {
+  const value = response.headers.get("Retry-After");
+  const retryAt = value && /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value ?? "");
+  return Number.isFinite(retryAt) ? Math.max(now + 1000, retryAt) : now + 5000;
+}
+
+type SelectedTrack = { position: number; trackId: string };
+type PendingWrite = { status: "running"; count: number; expiresAt: number };
+type TransferState =
+  | { status: "pending" }
+  | PendingWrite
+  | { status: "paused"; message: string; retryAt?: number }
+  | { status: "completed" }
+  | { status: "interrupted"; message: string; unconfirmed: number };
+
+export interface TransferJob {
+  tracks: SelectedTrack[];
+  skipped: number;
+  cursor: number;
+  singleTrackUntil: number;
+  failures: { position: number; message: string }[];
+  destination?: DestinationPlaylist;
+  state: TransferState;
+}
+
+type ActiveTransferWrite = TransferJob & { state: PendingWrite };
+
+const batchSize = 50;
+const writeTimeoutMs = 90_000;
 
 function isTransferItem(selection: unknown): selection is TransferItem {
   return typeof selection === "object" && selection !== null &&
@@ -31,45 +73,100 @@ export function prepareTransfer(rows: PreviewRow[], selections: unknown): Transf
   });
 }
 
-export async function copyPlaylist(
+export function startTransfer(items: TransferItem[], existing?: TransferJob): TransferJob {
+  const tracks = items.filter((item): item is SelectedTrack => item.trackId !== null);
+  if (existing) {
+    if (JSON.stringify(tracks) !== JSON.stringify(existing.tracks)) {
+      throw new AppError("En kopiering har redan startats med andra låtval.", 409);
+    }
+    return existing;
+  }
+
+  if (tracks.length === 0) throw new AppError("Välj minst en låt att kopiera.");
+  return {
+    tracks,
+    skipped: items.length - tracks.length,
+    cursor: 0,
+    singleTrackUntil: 0,
+    failures: [],
+    state: { status: "pending" },
+  };
+}
+
+export function nextTransferWrite(job: TransferJob, now = Date.now()): ActiveTransferWrite | undefined {
+  const { state, cursor } = job;
+  if (state.status !== "pending" && state.status !== "paused") return;
+  if (state.status === "paused" && state.retryAt && state.retryAt > now) return;
+
+  // A zero-size write creates the destination. Subsequent writes use its saved ID.
+  const limit = cursor < job.singleTrackUntil ? 1 : batchSize;
+  const count = job.destination ? Math.min(limit, job.tracks.length - cursor) : 0;
+  return { ...job, state: { status: "running", count, expiresAt: now + writeTimeoutMs } };
+}
+
+function advance(job: TransferJob, count: number): TransferJob {
+  const cursor = job.cursor + count;
+  return { ...job, cursor, state: { status: cursor === job.tracks.length ? "completed" : "pending" } };
+}
+
+export async function performTransferWrite(
   name: string,
-  items: TransferItem[],
+  job: ActiveTransferWrite,
   target: TransferTarget,
-): Promise<TransferResult> {
-  if (!items.some(({ trackId }) => trackId !== null)) {
-    throw new AppError("Välj minst en låt att kopiera.");
-  }
+): Promise<TransferJob> {
+  const { cursor, destination, tracks, state: { count } } = job;
 
-  const playlist = await target.create(name);
-  const result: TransferResult = { name, copied: 0, skipped: 0, failed: 0, failures: [] };
-  if (playlist.url) result.url = playlist.url;
-  let blockedMessage: string | undefined;
-
-  for (const { position, trackId } of items) {
-    if (trackId === null) {
-      result.skipped++;
-      continue;
+  try {
+    if (!destination) {
+      return { ...job, destination: await target.create(name), state: { status: "pending" } };
     }
-
-    if (blockedMessage) {
-      result.failures.push({ position, message: blockedMessage });
-      continue;
-    }
-
-    try {
-      await target.append(playlist.id, trackId);
-      result.copied++;
-    } catch (error) {
-      const message = error instanceof AppError
-        ? error.message
-        : "Måltjänsten bekräftade inte att låten lades till.";
-      result.failures.push({ position, message });
-      if (!(error instanceof AppError) || error.status !== 422) {
-        blockedMessage = "Låten kunde inte kopieras eftersom överföringen avbröts.";
+    await target.append(destination.id, tracks.slice(cursor, cursor + count).map(({ trackId }) => trackId));
+    return advance(job, count);
+  } catch (error) {
+    if (error instanceof WriteRejected) {
+      if (error.status === 422 && destination) {
+        if (count > 1) {
+          // A rejected batch can be retried one track at a time without repeating a successful write.
+          return { ...job, singleTrackUntil: cursor + count, state: { status: "pending" } };
+        }
+        const failures = [...job.failures, { position: tracks[cursor].position, message: error.message }];
+        return advance({ ...job, failures }, 1);
       }
-    }
-  }
 
-  result.failed = result.failures.length;
-  return result;
+      const { message, retryAt, status } = error;
+      if (status === 401 || status === 403 || retryAt !== undefined) {
+        return { ...job, state: { status: "paused", message, retryAt } };
+      }
+      return { ...job, state: { status: "interrupted", message, unconfirmed: 0 } };
+    }
+
+    return { ...job, state: { status: "interrupted", message: unconfirmedMessage, unconfirmed: count } };
+  }
+}
+
+const unconfirmedMessage = "Måltjänsten bekräftade inte skrivningen. Kontrollera spellistan där innan du startar en ny kopiering.";
+
+export function transferProgress(preview: PreviewResponse, job: TransferJob, now = Date.now()): TransferProgress {
+  const { state } = job;
+  const current = state.status === "running" && state.expiresAt <= now
+    ? { status: "interrupted" as const, message: unconfirmedMessage, unconfirmed: state.count }
+    : state;
+  const unconfirmed = current.status === "interrupted" ? current.unconfirmed : 0;
+  return {
+    previewId: preview.previewId,
+    direction: preview.direction,
+    state: current.status,
+    message: "message" in current ? current.message : undefined,
+    retryAt: current.status === "paused" ? current.retryAt : undefined,
+    result: {
+      name: preview.playlist.name,
+      copied: job.cursor - job.failures.length,
+      skipped: job.skipped,
+      failed: job.failures.length,
+      remaining: job.tracks.length - job.cursor - unconfirmed,
+      unconfirmed,
+      failures: job.failures.map((failure) => ({ ...failure, title: preview.rows[failure.position]?.track.title })),
+      url: job.destination?.url,
+    },
+  };
 }

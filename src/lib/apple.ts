@@ -1,5 +1,6 @@
 import { createPrivateKey, sign } from "node:crypto";
 import { AppError } from "@/lib/errors";
+import { rateLimitRetryAt, WriteRejected } from "@/lib/transfer";
 import type { Track } from "@/lib/types";
 import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
 
@@ -89,21 +90,23 @@ async function appleRequest(
   }
 
   if (response.status === 401 || response.status === 403) {
-    throw new AppError(
-      musicUserToken
-        ? "Apple Music nekade åtkomst. Anslut Apple Music igen och kontrollera att abonnemanget är aktivt."
-        : "Apple Music nekade katalogåtkomst. Kontrollera utvecklaruppgifterna för MusicKit.",
-      musicUserToken ? 403 : 502,
-    );
+    if (!musicUserToken) throw new AppError("Apple Music nekade katalogåtkomst. Kontrollera utvecklaruppgifterna för MusicKit.", 502);
+    const message = "Apple Music nekade åtkomst. Anslut Apple Music igen och kontrollera att abonnemanget är aktivt.";
+    if (body) throw new WriteRejected(message, 403);
+    throw new AppError(message, 403);
   }
   if (response.status === 429) {
-    throw new AppError("Apple Music begränsar antalet anrop just nu. Försök igen om en stund.", 429);
+    const message = "Apple Music begränsar antalet anrop just nu.";
+    if (body) throw new WriteRejected(message, 429, rateLimitRetryAt(response));
+    throw new AppError(`${message} Försök igen om en stund.`, 429);
   }
-  if (addingTrack && [400, 404, 409, 422].includes(response.status)) {
-    throw new AppError("Apple Music kunde inte lägga till den här låten.", 422);
+  if (addingTrack && (response.status === 400 || response.status === 422)) {
+    throw new WriteRejected("Apple Music kunde inte lägga till den här låten.", 422);
   }
   if (response.status === 404) {
-    throw new AppError("Apple Music kunde inte hitta det begärda innehållet.", 404);
+    const message = "Apple Music kunde inte hitta det begärda innehållet.";
+    if (body) throw new WriteRejected(message, 404);
+    throw new AppError(message, 404);
   }
   if (!response.ok) {
     throw new AppError("Apple Music kunde inte slutföra anropet.", 502);
@@ -152,9 +155,9 @@ export async function findAppleTracksByIsrc(storefront: string, isrc: string): P
   return toTracks(payload.data ?? []);
 }
 
-export async function searchAppleTracks(storefront: string, track: Track): Promise<Track[]> {
+export async function searchAppleTracks(storefront: string, query: string): Promise<Track[]> {
   const params = new URLSearchParams({
-    term: `${track.title} ${track.artist}`,
+    term: query,
     types: "songs",
     limit: "10",
   });

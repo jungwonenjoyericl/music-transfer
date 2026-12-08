@@ -4,14 +4,14 @@ import type { PreviewRow, SourceTrack } from "./workflow-types";
 
 export interface LookupTarget {
   byIsrc(isrc: string): Promise<Track[]>;
-  search(track: Track): Promise<Track[]>;
+  search(query: string): Promise<Track[]>;
 }
 
 async function lookupMatch(track: Track, target: LookupTarget): Promise<TrackMatch> {
   const byIsrc = track.isrc ? await target.byIsrc(track.isrc) : [];
   const exactMatch = matchTrack(track, byIsrc);
   if (exactMatch.status === "confident") return exactMatch;
-  return matchTrack(track, [...byIsrc, ...await target.search(track)]);
+  return matchTrack(track, [...byIsrc, ...await target.search(`${track.title} ${track.artist}`)]);
 }
 
 export async function generatePreviewRows(sources: SourceTrack[], target: LookupTarget): Promise<PreviewRow[]> {

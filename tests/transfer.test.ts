@@ -2,8 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AppError } from "../src/lib/errors";
 import { generatePreviewRows } from "../src/lib/preview";
-import { copyPlaylist, prepareTransfer } from "../src/lib/transfer";
+import {
+  nextTransferWrite,
+  performTransferWrite,
+  prepareTransfer,
+  rateLimitRetryAt,
+  startTransfer,
+  transferProgress,
+  WriteRejected,
+  type TransferJob,
+  type TransferTarget,
+} from "../src/lib/transfer";
 import type { Track } from "../src/lib/types";
+import type { PreviewResponse, TransferItem } from "../src/lib/workflow-types";
 
 const atlas: Track = {
   id: "spotify-atlas",
@@ -55,13 +66,12 @@ async function preview() {
       async byIsrc(isrc) {
         return isrc === atlas.isrc ? [appleAtlas] : [];
       },
-      async search(track) {
-        assert.notEqual(track.id, unavailable.id, "Unavailable tracks never reach catalog lookup");
-
-        switch (track.id) {
-          case echo.id:
+      async search(query) {
+        assert.ok(!query.includes(unavailable.title), "Unavailable tracks never reach catalog lookup");
+        switch (query) {
+          case `${echo.title} ${echo.artist}`:
             return [appleEcho];
-          case valley.id:
+          case `${valley.title} ${valley.artist}`:
             return [appleValley];
           default:
             return [];
@@ -71,19 +81,36 @@ async function preview() {
   );
 }
 
+function step(job: TransferJob, target: TransferTarget, now?: number) {
+  const write = nextTransferWrite(job, now);
+  assert.ok(write);
+  return performTransferWrite("Source playlist", write, target);
+}
+
+function response(rows: PreviewResponse["rows"] = []): PreviewResponse {
+  return {
+    previewId: "test-preview",
+    direction: "spotify-to-apple",
+    playlist: { id: "source", name: "Source playlist" },
+    rows,
+  };
+}
+
 test("copies only after confirmation, preserving source positions and repeated tracks", async () => {
+  const calls: string[][] = [];
   const writes: string[] = [];
-  const target = {
+  const target: TransferTarget = {
     async create(name: string) {
       writes.push(`create:${name}`);
       return { id: "new-playlist", url: "https://music.apple.com/playlist/new-playlist" };
     },
-    async append(playlistId: string, trackId: string) {
+    async append(playlistId, trackIds) {
       assert.equal(playlistId, "new-playlist");
-      writes.push(trackId);
-      if (trackId === appleValley.id) {
-        throw new AppError("Apple Music rejected this track", 422);
+      calls.push(trackIds);
+      if (trackIds.includes(appleValley.id)) {
+        throw new WriteRejected("Apple Music rejected this track", 422);
       }
+      writes.push(...trackIds);
     },
   };
 
@@ -114,18 +141,26 @@ test("copies only after confirmation, preserving source positions and repeated t
   const items = prepareTransfer(rows, selections);
   assert.deepEqual(writes, []);
 
-  const result = await copyPlaylist("Source playlist", items, target);
+  let job = startTransfer(items);
+  assert.deepEqual(writes, []);
+  for (let index = 0; index < 6; index++) job = await step(job, target);
+  const { state, result } = transferProgress(response(rows), job);
+  assert.equal(state, "completed");
+  assert.deepEqual(calls, [
+    [appleAtlas.id, appleEcho.id, appleValley.id, appleAtlas.id],
+    [appleAtlas.id], [appleEcho.id], [appleValley.id], [appleAtlas.id],
+  ]);
   assert.deepEqual(writes, [
     "create:Source playlist",
     appleAtlas.id,
     appleEcho.id,
-    appleValley.id,
     appleAtlas.id,
   ]);
   assert.equal(result.copied, 3);
   assert.equal(result.skipped, 2);
   assert.equal(result.failed, 1);
   assert.equal(result.failures[0]?.position, rows[4]?.position);
+  assert.equal(result.failures[0]?.title, valley.title);
   assert.ok(result.failures[0]?.message);
   assert.equal(result.url, "https://music.apple.com/playlist/new-playlist");
 });
@@ -144,45 +179,84 @@ test("requires every source position exactly once and accepts only its own previ
   assert.throws(() => prepareTransfer(rows, [first, { ...second, trackId: appleAtlas.id }, ...rest]));
 });
 
-test("does not create a destination when every source position is skipped", async () => {
+test("refuses to start when every source position is skipped", async () => {
   const rows = await preview();
   const selections = rows.map((row) => ({ position: row.position, trackId: null }));
   const items = prepareTransfer(rows, selections);
-  let writeAttempts = 0;
-  const target = {
-    async create() {
-      writeAttempts++;
-      return { id: "new-playlist" };
-    },
-    async append() {
-      writeAttempts++;
-    },
-  };
-
-  await assert.rejects(() => copyPlaylist("Source playlist", items, target));
-  assert.equal(writeAttempts, 0);
+  assert.throws(() => startTransfer(items), /Välj minst en låt/);
 });
 
-test("stops further writes after an Apple Music request with an unconfirmed outcome", async () => {
-  const writes: string[] = [];
-  const result = await copyPlaylist("Source", [
-    { position: 0, trackId: appleAtlas.id },
-    { position: 1, trackId: appleValley.id },
-    { position: 2, trackId: null },
-    { position: 3, trackId: appleAtlas.id },
-  ], {
+test("batches a long playlist in order and preserves repetitions across batch boundaries", async () => {
+  const items = Array.from({ length: 113 }, (_, position) => ({
+    position, trackId: position % 2 === 0 ? appleAtlas.id : appleValley.id,
+  }));
+  const batches: string[][] = [];
+  let creations = 0;
+  const target: TransferTarget = {
+    async create() {
+      creations++;
+      return { id: "destination" };
+    },
+    async append(id, trackIds) {
+      assert.equal(id, "destination");
+      batches.push(trackIds);
+    },
+  };
+  let job = startTransfer(items);
+  for (let index = 0; index < 4; index++) job = await step(job, target);
+  assert.equal(creations, 1);
+  assert.deepEqual(batches.map(({ length }) => length), [50, 50, 13]);
+  assert.deepEqual(batches.flat(), items.map(({ trackId }) => trackId));
+  assert.equal(transferProgress(response(), job).result.copied, 113);
+  assert.equal(nextTransferWrite(job), undefined);
+});
+
+const longPlaylist: TransferItem[] = Array.from({ length: 105 }, (_, position) => ({ position, trackId: appleAtlas.id }));
+
+test("pauses a rate-limited write and resumes the same batch in the same playlist", async () => {
+  const headers = { "Retry-After": "9" };
+  const retryAt = rateLimitRetryAt(new Response(null, { headers }), 1000);
+  const calls: string[] = [];
+  const target: TransferTarget = {
+    async create() {
+      calls.push("create");
+      return { id: "destination" };
+    },
+    async append(id, tracks) {
+      calls.push(`${id}:${tracks.length}`);
+      if (calls.length === 2) throw new WriteRejected("Rate limit", 429, retryAt);
+    },
+  };
+  const created = await step(startTransfer(longPlaylist), target, 1000);
+  const paused = await step(created, target, 1000);
+  assert.equal(paused.state.status, "paused");
+  assert.equal(retryAt, 10_000);
+  assert.equal(nextTransferWrite(paused, retryAt - 1), undefined);
+  const resumed = await step(paused, target, retryAt);
+  assert.deepEqual(calls, ["create", "destination:50", "destination:50"]);
+  assert.equal(transferProgress(response(), resumed).result.copied, 50);
+});
+
+test("stops after an unconfirmed batch or a restart during its write", async () => {
+  const target: TransferTarget = {
     async create() {
       return { id: "destination" };
     },
-    async append(_playlistId, trackId) {
-      writes.push(trackId);
-      if (trackId === appleValley.id) throw new AppError("Apple Music did not confirm the write.", 502);
+    async append() {
+      throw new AppError("Apple Music did not confirm the write.", 502);
     },
-  });
-
-  assert.deepEqual(writes, [appleAtlas.id, appleValley.id]);
-  assert.deepEqual(result.failures.map(({ position }) => position), [1, 3]);
-  assert.equal(result.copied, 1);
-  assert.equal(result.skipped, 1);
-  assert.equal(result.failed, 2);
+  };
+  const created = await step(startTransfer(longPlaylist), target);
+  const writing = nextTransferWrite(created, 1000);
+  assert.ok(writing);
+  const interrupted = await performTransferWrite("Source playlist", writing, target);
+  const fromResponse = transferProgress(response(), interrupted);
+  const afterRestart = transferProgress(response(), writing, writing.state.expiresAt);
+  assert.deepEqual(afterRestart, fromResponse);
+  assert.equal(fromResponse.state, "interrupted");
+  assert.equal(fromResponse.result.unconfirmed, 50);
+  assert.equal(fromResponse.result.remaining, 55);
+  assert.equal(fromResponse.result.failed, 0);
+  assert.equal(nextTransferWrite(writing, writing.state.expiresAt), undefined);
+  assert.equal(nextTransferWrite(interrupted), undefined);
 });

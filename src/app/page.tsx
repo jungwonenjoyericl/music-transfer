@@ -19,7 +19,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { defaultDirection, directions, parseDirection, type TransferDirection } from "@/lib/direction";
 import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
-import type { PreviewResponse, SessionStatus, TransferResult } from "@/lib/workflow-types";
+import type { Track } from "@/lib/types";
+import type { PreviewResponse, SessionStatus, TransferProgress } from "@/lib/workflow-types";
 import { PreviewTracks, TransferSummary } from "./transfer-view";
 
 type Provider = "spotify" | "apple";
@@ -29,6 +30,8 @@ const services = [
   { provider: "spotify", name: "Spotify" },
   { provider: "apple", name: "Apple Music" },
 ] as const;
+
+const spotifyReturnKey = "musictransfer-spotify-return";
 
 class RequestError extends Error {
   constructor(message: string, readonly status: number) {
@@ -58,6 +61,18 @@ function postJson(body: unknown): RequestInit {
 
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error && !(error instanceof TypeError) ? error.message : fallback;
+}
+
+function transferStatusUrl(previewId: string): string {
+  return `/api/transfer?previewId=${encodeURIComponent(previewId)}`;
+}
+
+function rememberTransfer(previewId?: string): void {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("transfer") === (previewId ?? null)) return;
+  if (previewId) url.searchParams.set("transfer", previewId);
+  else url.searchParams.delete("transfer");
+  window.history.replaceState(window.history.state, "", url);
 }
 
 function ServiceIcon({ provider }: { provider: Provider }) {
@@ -90,14 +105,18 @@ export default function MusicTransfer() {
   const [previewError, setPreviewError] = useState("");
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyError, setCopyError] = useState("");
-  const [result, setResult] = useState<TransferResult>();
+  const [progress, setProgress] = useState<TransferProgress>();
+  const [restoreId, setRestoreId] = useState<string>();
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const live = session?.demo === false;
   const reverse = direction === "apple-to-spotify";
   const { sourceName, targetName } = directions[direction];
   const orderedServices = reverse ? [services[1], services[0]] : services;
   const needsSpotifyWrite = reverse && Boolean(session?.spotifyConnected && !session.spotifyCanWrite);
-  const ready = Boolean(session?.spotifyConnected && session.appleConnected && !needsSpotifyWrite);
+  const accountsConnected = Boolean(session?.spotifyConnected && session.appleConnected);
+  const ready = accountsConnected && !needsSpotifyWrite;
   const previewId = preview?.previewId;
+  const transferEnded = progress?.state === "completed" || progress?.state === "interrupted";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,9 +134,13 @@ export default function MusicTransfer() {
           setConnectionError("Spotify kunde inte anslutas. Försök igen.");
         }
         if (spotifyStatus) {
+          const previous = sessionStorage.getItem(spotifyReturnKey);
+          if (previous) url.searchParams.set("transfer", previous);
+          sessionStorage.removeItem(spotifyReturnKey);
           url.searchParams.delete("spotify");
           window.history.replaceState(window.history.state, "", url);
         }
+        setRestoreId(url.searchParams.get("transfer") || undefined);
         setSession(status);
       })
       .catch((error: unknown) => {
@@ -125,6 +148,29 @@ export default function MusicTransfer() {
       });
     return () => controller.abort();
   }, [sessionAttempt]);
+
+  useEffect(() => {
+    if (!accountsConnected || !restoreId) return;
+    const controller = new AbortController();
+    const fallback = "Det gick inte att läsa sparad kopieringsstatus.";
+    requestJson<TransferProgress>(transferStatusUrl(restoreId), fallback, { signal: controller.signal })
+      .then((saved) => {
+        if (controller.signal.aborted) return;
+        setDirection(saved.direction);
+        setProgress(saved);
+        setCopyError("");
+        setRestoreId(undefined);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setCopyError(errorText(error, fallback));
+        if (error instanceof RequestError && error.status === 404) {
+          setRestoreId(undefined);
+          rememberTransfer();
+        }
+      });
+    return () => controller.abort();
+  }, [accountsConnected, restoreId, restoreAttempt]);
 
   useEffect(() => {
     if (!live) return;
@@ -163,8 +209,8 @@ export default function MusicTransfer() {
   }, [previewId]);
 
   useEffect(() => {
-    if (result) document.getElementById("result-title")?.focus();
-  }, [result]);
+    if (transferEnded) document.getElementById("result-title")?.focus();
+  }, [transferEnded]);
 
   async function connect(provider: Provider) {
     if (!session || connecting || previewBusy || copyBusy) return;
@@ -173,6 +219,8 @@ export default function MusicTransfer() {
     const fallback = "Anslutningen misslyckades. Försök igen.";
     if (!session.demo && provider === "spotify") {
       // The OAuth route redirects the entire document to Spotify.
+      const currentTransferId = progress?.previewId ?? restoreId;
+      if (currentTransferId) sessionStorage.setItem(spotifyReturnKey, currentTransferId);
       window.location.assign(new URL(`/api/spotify/connect?direction=${direction}`, window.location.origin).href);
       return;
     }
@@ -181,7 +229,15 @@ export default function MusicTransfer() {
         await requestJson<unknown>("/api/session", fallback, postJson({ provider }));
       } else {
         await connectAppleMusic();
-        clearPreview();
+        const currentTransferId = progress?.previewId ?? restoreId;
+        if (currentTransferId) {
+          setPreview(undefined);
+          setProgress(undefined);
+          setRestoreId(currentTransferId);
+          setRestoreAttempt((attempt) => attempt + 1);
+        } else {
+          clearPreview();
+        }
       }
       setSession(await requestJson<SessionStatus>("/api/session", fallback));
     } catch (error) {
@@ -195,7 +251,9 @@ export default function MusicTransfer() {
     setPreview(undefined);
     setPreviewError("");
     setCopyError("");
-    setResult(undefined);
+    setProgress(undefined);
+    setRestoreId(undefined);
+    rememberTransfer();
   }
 
   function switchDirection() {
@@ -238,18 +296,55 @@ export default function MusicTransfer() {
     setCopyError("");
   }
 
+  async function searchCatalog(position: number, query: string, signal: AbortSignal): Promise<Track[]> {
+    const { matches } = await requestJson<{ matches: Track[] }>(
+      "/api/preview/search",
+      "Det gick inte att söka i katalogen.",
+      { ...postJson({ previewId, position, query }), signal },
+    );
+    return matches;
+  }
+
+  function chooseSearchMatch(position: number, candidate: Track) {
+    setPreview((current) => current && {
+      ...current,
+      rows: current.rows.map((row) => row.position !== position ? row : {
+        ...row,
+        candidates: row.candidates.some(({ id }) => id === candidate.id) ? row.candidates : [...row.candidates, candidate],
+        selectedId: candidate.id,
+      }),
+    });
+    setCopyError("");
+  }
+
   async function copyPlaylist() {
-    if (!ready || !preview || connecting || copyBusy || result || !preview.rows.some((row) => row.selectedId !== null)) return;
+    const id = progress?.previewId ?? previewId;
+    if (!id || !ready || connecting || copyBusy || transferEnded) return;
+    const selections = preview?.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+    if (!progress && !selections?.some(({ trackId }) => trackId !== null)) return;
+
     setCopyBusy(true);
     setCopyError("");
-    const fallback = "Kopieringen misslyckades. Kontrollera din anslutning och försök igen.";
-    const selections = preview.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+    const fallback = "Det gick inte att hämta kopieringsstatus. Kontrollera din anslutning och försök igen.";
     try {
-      setResult(await requestJson<TransferResult>(
-        "/api/transfer",
-        fallback,
-        postJson({ previewId: preview.previewId, selections }),
-      ));
+      rememberTransfer(id);
+      const statusUrl = transferStatusUrl(id);
+      let current = progress
+        ? await requestJson<TransferProgress>(statusUrl, fallback)
+        : await requestJson<TransferProgress>("/api/transfer", fallback, postJson({ previewId: id, selections }));
+      setProgress(current);
+
+      let resumePaused = current.state === "paused";
+      while (current.state === "pending" || current.state === "running" || (resumePaused && current.state === "paused")) {
+        if (current.state === "running") {
+          await new Promise((resolve) => setTimeout(resolve, 750));
+          current = await requestJson<TransferProgress>(statusUrl, fallback);
+        } else {
+          resumePaused = false;
+          current = await requestJson<TransferProgress>("/api/transfer", fallback, postJson({ previewId: id }));
+        }
+        setProgress(current);
+      }
     } catch (error) {
       setCopyError(errorText(error, fallback));
       if (error instanceof RequestError && error.status === 401) {
@@ -438,13 +533,22 @@ export default function MusicTransfer() {
               {previewError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{previewError}</p>}
             </section>
 
-            {preview && <PreviewTracks preview={preview} locked={!ready || Boolean(connecting) || copyBusy || Boolean(result)} onSelect={selectCandidate} />}
+            {preview && (
+              <PreviewTracks
+                key={preview.previewId}
+                preview={preview}
+                locked={!ready || Boolean(connecting) || copyBusy || Boolean(progress)}
+                onSelect={selectCandidate}
+                onSearch={searchCatalog}
+                onChooseMatch={chooseSearchMatch}
+              />
+            )}
           </div>
 
           <div className="sidebar">
             <TransferSummary
               preview={preview}
-              result={result}
+              progress={progress}
               busy={copyBusy}
               blocked={!ready || Boolean(connecting)}
               error={copyError}
@@ -452,6 +556,12 @@ export default function MusicTransfer() {
               demo={session?.demo ?? false}
               targetName={targetName}
             />
+            {restoreId && !progress && copyError && (
+              <button className="button button-outline" type="button" disabled={!accountsConnected} onClick={() => {
+                setCopyError("");
+                setRestoreAttempt((attempt) => attempt + 1);
+              }}>Hämta sparad status igen</button>
+            )}
             <div className="privacy-note">
               <span aria-hidden="true"><LockKeyhole size={17} /></span>
               <p>Vi läser källspellistan i {sourceName} och kopierar låtreferenser till {targetName}.</p>

@@ -1,59 +1,102 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { AppError } from "./errors";
-import type { PreviewResponse, TransferResult } from "./workflow-types";
+import type { TransferJob } from "./transfer";
+import type { PreviewResponse } from "./workflow-types";
 
-type TransferState =
-  | { status: "ready" }
-  | { status: "running"; selectionKey: string }
-  | { status: "completed"; selectionKey: string; result: TransferResult }
-  | { status: "failed"; selectionKey: string; error: AppError };
-
-interface StoredPreview extends PreviewResponse {
-  browserId: string;
+export interface PreviewOwner {
+  browserId: string | undefined;
   account: string;
-  expiresAt: number;
-  transfer: TransferState;
 }
 
-const ttlMs = 30 * 60 * 1000;
-const maxPreviews = 250;
-const runtime = globalThis as typeof globalThis & { musicTransferPreviews?: Map<string, StoredPreview> };
-// Next can load each route in its own module bundle within the same Node process.
-const previews = runtime.musicTransferPreviews ??= new Map<string, StoredPreview>();
-
-export function storePreview(
-  data: Omit<PreviewResponse, "previewId">,
-  browserId: string,
-  account: string,
-): PreviewResponse {
-  for (const [id, entry] of previews) {
-    if (entry.transfer.status !== "running" && entry.expiresAt <= Date.now()) previews.delete(id);
-  }
-  if (previews.size >= maxPreviews) {
-    throw new AppError("För många förhandsgranskningar är aktiva. Försök igen om en stund.", 503);
-  }
-
-  const preview = { ...data, previewId: randomUUID() };
-  previews.set(preview.previewId, {
-    ...preview,
-    browserId,
-    account,
-    expiresAt: Date.now() + ttlMs,
-    transfer: { status: "ready" },
-  });
-  return preview;
+export interface StoredPreview {
+  data: PreviewResponse;
+  transfer?: TransferJob;
+  revision: number;
 }
 
-export function readPreview(id: string, browserId: string | undefined, account: string): StoredPreview {
-  const preview = previews.get(id);
-  if (!preview || preview.browserId !== browserId || preview.account !== account ||
-      (preview.expiresAt <= Date.now() && preview.transfer.status !== "running")) {
-    throw new AppError("Förhandsgranskningen har gått ut. Förhandsgranska spellistan igen.", 409);
+const previewLifetimeMs = 30 * 60 * 1000;
+const transferLifetimeMs = 24 * 60 * 60 * 1000;
+const maxDraftPreviews = 250;
+
+export class PreviewStore {
+  private readonly database: DatabaseSync;
+
+  constructor(filename: string) {
+    mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
+    this.database = new DatabaseSync(filename);
+    this.database.exec(`
+      PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS previews (
+        id TEXT PRIMARY KEY NOT NULL,
+        browser_id TEXT NOT NULL,
+        account TEXT NOT NULL,
+        data TEXT NOT NULL,
+        transfer TEXT,
+        revision INTEGER NOT NULL DEFAULT 0,
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS preview_expiry ON previews (expires_at);
+    `);
   }
-  return preview;
+
+  create(data: Omit<PreviewResponse, "previewId">, browserId: string, account: string): PreviewResponse {
+    const now = Date.now();
+    this.database.prepare("DELETE FROM previews WHERE expires_at <= ?").run(now);
+    const count = this.database.prepare("SELECT COUNT(*) AS count FROM previews WHERE transfer IS NULL").get()?.count;
+    if (Number(count) >= maxDraftPreviews) {
+      throw new AppError("För många förhandsgranskningar är aktiva. Försök igen om en stund.", 503);
+    }
+
+    const preview = { ...data, previewId: randomUUID() };
+    this.database.prepare(`
+      INSERT INTO previews (id, browser_id, account, data, expires_at) VALUES (?, ?, ?, ?, ?)
+    `).run(preview.previewId, browserId, account, JSON.stringify(preview), now + previewLifetimeMs);
+    return preview;
+  }
+
+  read(id: string, { browserId, account }: PreviewOwner): StoredPreview {
+    const row = browserId && this.database.prepare(`
+      SELECT data, transfer, revision FROM previews
+      WHERE id = ? AND browser_id = ? AND account = ? AND expires_at > ?
+    `).get(id, browserId, account, Date.now());
+    if (!row) {
+      throw new AppError("Förhandsgranskningen eller kopieringsstatusen är inte längre tillgänglig.", 409);
+    }
+    return {
+      data: JSON.parse(row.data as string) as PreviewResponse,
+      transfer: row.transfer === null ? undefined : JSON.parse(row.transfer as string) as TransferJob,
+      revision: Number(row.revision),
+    };
+  }
+
+  save(entry: StoredPreview, changes: { data?: PreviewResponse; transfer?: TransferJob }): StoredPreview | undefined {
+    const now = Date.now();
+    const updated = { ...entry, ...changes, revision: entry.revision + 1 };
+    const expiry = now + (updated.transfer ? transferLifetimeMs : previewLifetimeMs);
+    // Reserve each write with a compare-and-swap before calling the provider, even across Node processes.
+    const result = this.database.prepare(`
+      UPDATE previews SET data = COALESCE(?, data), transfer = COALESCE(?, transfer),
+        expires_at = ?, revision = revision + 1
+      WHERE id = ? AND revision = ? AND expires_at > ?
+    `).run(
+      changes.data ? JSON.stringify(changes.data) : null, changes.transfer ? JSON.stringify(changes.transfer) : null,
+      expiry, entry.data.previewId, entry.revision, now,
+    );
+    if (result.changes === 1) return updated;
+  }
+
+  close(): void {
+    this.database.close();
+  }
 }
 
-export function setTransferState(preview: StoredPreview, transfer: TransferState): void {
-  preview.transfer = transfer;
-  preview.expiresAt = Date.now() + ttlMs;
+let store: PreviewStore | undefined;
+
+export function previewStore(): PreviewStore {
+  return store ??= new PreviewStore(resolve(process.env.MUSIC_TRANSFER_DB_PATH || ".data/music-transfer.sqlite"));
 }

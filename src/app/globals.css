@@ -26,6 +26,7 @@ body {
 }
 
 button,
+input,
 select {
   font: inherit;
 }
@@ -45,6 +46,7 @@ a {
 
 button:focus-visible,
 a:focus-visible,
+input:focus-visible,
 select:focus-visible,
 summary:focus-visible {
   outline: 2px solid #a0432b;
@@ -696,6 +698,25 @@ p {
   padding-top: 12px;
 }
 
+.review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.review-filters .button {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.review-filters .button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--panel);
+}
+
 .track-list {
   margin: 10px 0 0;
   padding: 0;
@@ -777,6 +798,80 @@ p {
 .track-picker .select-control {
   font-size: 12px;
   font-weight: 530;
+}
+
+.track-actions {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.track-search-toggle {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+}
+
+.track-search {
+  grid-column: 2 / -1;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--page);
+}
+
+.track-search-form {
+  display: grid;
+  gap: 5px;
+}
+
+.track-search-form label {
+  font-size: 13px;
+  font-weight: 670;
+}
+
+.track-search-form > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.track-search-form input {
+  min-width: 0;
+  padding: 8px 11px;
+}
+
+.search-matches {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-match {
+  display: grid;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.search-match:not(:disabled):hover {
+  border-color: var(--accent-dark);
+}
+
+.search-match span {
+  color: var(--muted);
 }
 
 .skip-label {
@@ -893,6 +988,10 @@ p {
 
 .result-link {
   margin-top: 12px;
+}
+
+.result-link + .copy-button {
+  margin-top: 8px;
 }
 
 .failure-list {
@@ -1058,8 +1157,7 @@ p {
     grid-template-columns: 22px minmax(0, 1fr) auto;
   }
 
-  .track-picker,
-  .skip-label {
+  .track-actions {
     grid-column: 2 / -1;
   }
 

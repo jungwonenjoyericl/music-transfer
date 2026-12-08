@@ -6,8 +6,11 @@ import {
   Disc3,
   LoaderCircle,
   Music,
+  Search,
 } from "lucide-react";
-import type { PreviewResponse, TransferResult } from "@/lib/workflow-types";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { Track } from "@/lib/types";
+import type { PreviewResponse, TransferProgress } from "@/lib/workflow-types";
 
 type PreviewRow = PreviewResponse["rows"][number];
 
@@ -24,15 +27,111 @@ function durationLabel(durationMs: number | null) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function candidateDetails(track: Track): string {
+  return [track.album, durationLabel(track.durationMs)].filter(Boolean).join(" · ");
+}
+
+function TrackSearch({
+  row,
+  locked,
+  search,
+  choose,
+}: {
+  row: PreviewRow;
+  locked: boolean;
+  search: (query: string, signal: AbortSignal) => Promise<Track[]>;
+  choose: (candidate: Track) => void;
+}) {
+  const [query, setQuery] = useState(`${row.track.title} ${row.track.artist}`.trim().slice(0, 200));
+  const [matches, setMatches] = useState<Track[]>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    return () => request.current?.abort();
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || locked || !query.trim()) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setMatches(undefined);
+    setError("");
+    try {
+      const results = await search(query, controller.signal);
+      if (!controller.signal.aborted) setMatches(results);
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError(failure instanceof Error && !(failure instanceof TypeError)
+          ? failure.message : "Sökningen misslyckades. Försök igen.");
+      }
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <div className="track-search" id={`track-search-${row.position}`}>
+      <form className="track-search-form" onSubmit={(event) => void submit(event)}>
+        <label htmlFor={`search-query-${row.position}`}>Sök i måltjänstens katalog</label>
+        <div>
+          <input
+            ref={inputRef}
+            id={`search-query-${row.position}`}
+            type="search"
+            className="select-control"
+            value={query}
+            maxLength={200}
+            disabled={locked}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <button className="button button-outline" type="submit" disabled={locked || busy || !query.trim()}>
+            {busy ? "Söker…" : "Sök"}
+          </button>
+        </div>
+      </form>
+      {error && <p className="notice error-notice" role="alert">{error}</p>}
+      {matches?.length === 0 && <p className="empty-review" role="status">Inga låtar hittades. Prova en annan titel eller artist.</p>}
+      {matches && matches.length > 0 && (
+        <ul className="search-matches" aria-label="Sökresultat">
+          {matches.map((candidate) => (
+            <li key={candidate.id}>
+              <button type="button" className="search-match" disabled={locked} onClick={() => choose(candidate)}>
+                <strong>{candidate.title} – {candidate.artist}</strong>
+                <span>{candidateDetails(candidate)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function PreviewTracks({
   preview,
   locked,
   onSelect,
+  onSearch,
+  onChooseMatch,
 }: {
   preview: PreviewResponse;
   locked: boolean;
   onSelect: (position: number, trackId: string | null) => void;
+  onSearch: (position: number, query: string, signal: AbortSignal) => Promise<Track[]>;
+  onChooseMatch: (position: number, candidate: Track) => void;
 }) {
+  const [issuesOnly, setIssuesOnly] = useState(false);
+  const [searchPosition, setSearchPosition] = useState<number>();
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const issues = preview.rows.filter(({ status }) => status === "uncertain" || status === "missing");
+  const visibleRows = issuesOnly ? issues : preview.rows;
+
   return (
     <section className="panel preview-panel" aria-labelledby="preview-title">
       <div className="section-heading">
@@ -46,86 +145,151 @@ export function PreviewTracks({
         <div className="review-playlist-icon" aria-hidden="true"><Music size={19} /></div>
         <div><strong>{preview.playlist.name}</strong><span>{preview.rows.length} låtar i originalordning</span></div>
       </div>
-      {preview.rows.length > 0 ? (
+      {preview.rows.length > 0 && (
+        <div className="review-filters" role="group" aria-label="Filtrera låtträffar">
+          <button type="button" className="button button-outline" aria-pressed={!issuesOnly} onClick={() => setIssuesOnly(false)}>
+            Alla låtar ({preview.rows.length})
+          </button>
+          <button type="button" className="button button-outline" aria-pressed={issuesOnly} onClick={() => {
+            setIssuesOnly(true);
+            setSearchPosition(undefined);
+          }}>
+            Osäkra och saknade ({issues.length})
+          </button>
+        </div>
+      )}
+      {visibleRows.length > 0 ? (
         <ol className="track-list" role="list" aria-label="Låtar i spellistan">
-          {preview.rows.map((row, index) => {
+          {visibleRows.map((row) => {
             const duration = durationLabel(row.track.durationMs);
+            const searchOpen = searchPosition === row.position;
             return (
               <li className="track-row" key={row.position}>
-                <span className="track-position" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                <span className="track-position" aria-hidden="true">{String(row.position + 1).padStart(2, "0")}</span>
                 <div className="track-info">
                   <strong>{row.track.title}</strong>
                   <span>{[row.track.artist, duration].filter(Boolean).join(" · ")}</span>
                 </div>
                 <span className={`match-badge match-${row.status}`}><i aria-hidden="true" />{matchLabels[row.status]}</span>
-                {row.candidates.length > 0 ? (
-                  <div className="select-shell track-picker">
-                    <select
-                      className="select-control"
-                      aria-label={`Val för ${row.track.title}, låt ${index + 1}`}
-                      value={row.selectedId ?? ""}
+                <div className="track-actions">
+                  {row.candidates.length > 0 ? (
+                    <div className="select-shell track-picker">
+                      <select
+                        className="select-control"
+                        aria-label={`Val för ${row.track.title}, låt ${row.position + 1}`}
+                        value={row.selectedId ?? ""}
+                        disabled={locked}
+                        onChange={(event) => onSelect(row.position, event.target.value || null)}
+                      >
+                        <option value="">Hoppa över</option>
+                        {row.candidates.map((candidate) => {
+                          const details = candidateDetails(candidate);
+                          return (
+                            <option value={candidate.id} key={candidate.id}>
+                              {candidate.title} – {candidate.artist}{details && ` (${details})`}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <ChevronDown size={15} aria-hidden="true" className="select-chevron" />
+                    </div>
+                  ) : <span className="skip-label">Hoppas över</span>}
+                  {row.status !== "unavailable" && (
+                    <button
+                      type="button"
+                      className="text-button track-search-toggle"
+                      aria-label={`${searchOpen ? "Stäng sökning" : "Sök manuellt"} för ${row.track.title}, låt ${row.position + 1}`}
+                      aria-expanded={searchOpen}
+                      aria-controls={searchOpen ? `track-search-${row.position}` : undefined}
                       disabled={locked}
-                      onChange={(event) => onSelect(row.position, event.target.value || null)}
+                      onClick={(event) => {
+                        searchButton.current = event.currentTarget;
+                        setSearchPosition(searchOpen ? undefined : row.position);
+                      }}
                     >
-                      <option value="">Hoppa över</option>
-                      {row.candidates.map((candidate) => {
-                        const details = [candidate.album, durationLabel(candidate.durationMs)].filter(Boolean);
-                        return (
-                          <option value={candidate.id} key={candidate.id}>
-                            {candidate.title} – {candidate.artist}{details.length > 0 && ` (${details.join(" · ")})`}
-                          </option>
-                        );
-                      })}
-                    </select>
-                    <ChevronDown size={15} aria-hidden="true" className="select-chevron" />
-                  </div>
-                ) : <span className="skip-label">Hoppas över</span>}
+                      <Search size={14} aria-hidden="true" /> {searchOpen ? "Stäng sökning" : "Sök manuellt"}
+                    </button>
+                  )}
+                </div>
+                {searchOpen && (
+                  <TrackSearch
+                    row={row}
+                    locked={locked}
+                    search={(query, signal) => onSearch(row.position, query, signal)}
+                    choose={(candidate) => {
+                      onChooseMatch(row.position, candidate);
+                      setSearchPosition(undefined);
+                      searchButton.current?.focus();
+                    }}
+                  />
+                )}
               </li>
             );
           })}
         </ol>
-      ) : <p className="empty-review">Spellistan innehåller inga låtar.</p>}
+      ) : <p className="empty-review">{issuesOnly ? "Inga osäkra eller saknade träffar." : "Spellistan innehåller inga låtar."}</p>}
     </section>
   );
 }
 
-function ResultSummary({
-  result,
-  preview,
+function ProgressSummary({
+  progress,
+  busy,
+  blocked,
+  error,
+  copy,
   demo,
   targetName,
 }: {
-  result: TransferResult;
-  preview?: PreviewResponse;
+  progress: TransferProgress;
+  busy: boolean;
+  blocked: boolean;
+  error: string;
+  copy: () => void;
   demo: boolean;
   targetName: string;
 }) {
-  const titles = new Map(preview?.rows.map((row) => [row.position, row.track.title]));
-  const title = result.failed === 0
-    ? "Kopieringen är klar"
-    : result.copied > 0 ? "Kopieringen blev delvis klar" : "Kopieringen misslyckades";
+  const { state, result, message, retryAt } = progress;
+  const complete = state === "completed";
+  const interrupted = state === "interrupted";
+  const finished = complete || interrupted;
+  const warning = interrupted || state === "paused" || result.failed > 0;
+  let title = busy || state === "running" ? "Kopiering pågår" : "Kopieringen är pausad";
+  if (interrupted) title = "Kopieringen avbröts";
+  if (complete) {
+    title = result.failed === 0 ? "Kopieringen är klar"
+      : result.copied > 0 ? "Kopieringen blev delvis klar" : "Kopieringen misslyckades";
+  }
+
   return (
     <section className="panel summary-panel" aria-labelledby="result-title">
       <div role="status">
-        <div className={`result-icon${result.failed > 0 ? " result-warning" : ""}`} aria-hidden="true">
-          {result.failed > 0 ? <CircleAlert size={20} /> : <Check size={20} strokeWidth={2.8} />}
-        </div>
+        {(finished || warning || busy) && (
+          <div className={`result-icon${warning ? " result-warning" : ""}`} aria-hidden="true">
+            {warning ? <CircleAlert size={20} /> : complete ? <Check size={20} strokeWidth={2.8} /> : <LoaderCircle size={20} className="spin" />}
+          </div>
+        )}
         <h2 id="result-title" tabIndex={-1}>{title}</h2>
         <p className="summary-playlist">{result.name}</p>
         <dl className="summary-stats">
           <div><dt>Kopierade</dt><dd>{result.copied}</dd></div>
           <div><dt>Överhoppade</dt><dd>{result.skipped}</dd></div>
           <div><dt>Misslyckade</dt><dd>{result.failed}</dd></div>
+          {result.unconfirmed > 0 && <div><dt>Obekräftade</dt><dd>{result.unconfirmed}</dd></div>}
+          {result.remaining > 0 && <div><dt>{interrupted ? "Ej påbörjade" : "Återstår"}</dt><dd>{result.remaining}</dd></div>}
         </dl>
-        {demo && <p className="summary-caption">Demokopieringen använde exempeldata och skrev inget till ett konto.</p>}
+        {message && <p className="summary-caption">{message}</p>}
+        {retryAt && <p className="summary-caption">Försök igen efter {new Date(retryAt).toLocaleTimeString("sv-SE")}.</p>}
+        {demo && finished && <p className="summary-caption">Demokopieringen använde exempeldata och skrev inget till ett konto.</p>}
       </div>
+      {error && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{error}</p>}
       {result.failures.length > 0 && (
         <details className="failure-list">
           <summary>Visa vad som gick fel</summary>
           <ul>
             {result.failures.map((failure) => (
               <li key={failure.position}>
-                <strong>{titles.get(failure.position) ?? `Låt ${failure.position + 1}`}</strong>
+                <strong>{failure.title ?? `Låt ${failure.position + 1}`}</strong>
                 {failure.message}
               </li>
             ))}
@@ -137,13 +301,18 @@ function ResultSummary({
           Öppna i {targetName} <ArrowUpRight size={17} aria-hidden="true" />
         </a>
       )}
+      {!finished && (
+        <button className="button button-accent copy-button" type="button" disabled={blocked || busy} onClick={copy}>
+          {busy ? "Kopierar…" : state === "running" ? "Kontrollera status" : "Fortsätt kopiera"}
+        </button>
+      )}
     </section>
   );
 }
 
 export function TransferSummary({
   preview,
-  result,
+  progress,
   busy,
   blocked,
   error,
@@ -152,7 +321,7 @@ export function TransferSummary({
   targetName,
 }: {
   preview?: PreviewResponse;
-  result?: TransferResult;
+  progress?: TransferProgress;
   busy: boolean;
   blocked: boolean;
   error: string;
@@ -160,7 +329,7 @@ export function TransferSummary({
   demo: boolean;
   targetName: string;
 }) {
-  if (result) return <ResultSummary result={result} preview={preview} demo={demo} targetName={targetName} />;
+  if (progress) return <ProgressSummary {...{ progress, busy, blocked, error, copy, demo, targetName }} />;
 
   const selected = preview?.rows.filter((row) => row.selectedId !== null).length ?? 0;
   const skipped = (preview?.rows.length ?? 0) - selected;

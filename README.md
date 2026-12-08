@@ -4,7 +4,7 @@ MusicTransfer kopierar låtreferenser mellan Spotify och Apple Music. Välj vilk
 
 ## Prova lokalt
 
-Du behöver Node.js 22 eller senare och npm.
+Du behöver Node.js 22.13 eller senare och npm.
 
 ```sh
 npm ci
@@ -17,7 +17,7 @@ npm run dev
 - **Spotify → Apple Music:** Välj **Kvällsskiftet**. **Nattbussen hem** visar ett delvis misslyckat resultat.
 - **Apple Music → Spotify:** Klicka på **Byt riktning** och välj **Studiofavoriter**. **Sena tåget** visar ett delvis misslyckat resultat.
 
-Klicka på **Förhandsgranska**, välj en alternativ träff eller hoppa över en låt, och klicka sedan på **Kopiera**. Demoläget arbetar med lokal exempeldata och gör inga leverantörsanrop.
+Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att bara visa träffarna som behöver granskas. Med **Sök manuellt** kan du söka efter en annan titel eller artist och välja från måltjänstens katalog. Prova att söka på **Linnea Hav** för låten **Där vi väntar**. Klicka på **Kopiera** när låtvalen är klara. Demoläget använder lokal exempeldata.
 
 ## Anslut riktiga konton
 
@@ -40,7 +40,9 @@ Klicka på **Förhandsgranska**, välj en alternativ träff eller hoppa över en
 ### Gemensamt för båda riktningarna
 
 - Utan matchande ISRC kräver automatiskt val en entydig träff på normaliserad titel och artist, högst 2,5 sekunders skillnad i speltid och inga tydliga tecken på en alternativ version. Osäkra träffar börjar som överhoppade och kan väljas manuellt. Lokala Spotify-filer, poddavsnitt, musikvideor och poster utan läsbara låtdata hoppas över.
-- Förhandsgranskningar och kopieringsresultat lagras i en enda Node-process i upp till 30 minuter. En omstart kräver en ny förhandsgranskning. Upprepade bekräftelser med samma låtval återanvänder resultatet så länge förhandsgranskningen finns kvar. Vid ett obekräftat svar på en skrivning avbryts återstående tillägg för att skydda ordningen. Kontrollera spellistan i måltjänsten om ett skrivsvar uteblev.
+- Låtar skrivs i ordning i grupper om högst 50 låtar. När måltjänsten avvisar hela gruppen på grund av ogiltiga låtreferenser prövar appen gruppen låt för låt. Vid en anropsbegränsning sparas steget så att kopieringen kan fortsätta efter väntetiden som tjänsten anger.
+- Förhandsgranskningar sparas i SQLite i 30 minuter och påbörjade kopieringar i upp till 24 timmar efter senaste uppdatering. Länken i adressfältet öppnar statusen i samma webbläsarsession med samma anslutna konton. **Fortsätt kopiera** fortsätter från senaste bekräftade steg och återanvänder den skapade spellistan. Om ett skrivsvar uteblir visas vilka delresultat som är bekräftade och hur många låtar som behöver kontrolleras i måltjänsten.
+- Databasen ligger som standard i `.data/music-transfer.sqlite`. Sätt `MUSIC_TRANSFER_DB_PATH` till en sökväg på en beständig volym i drift. Alla processer som hanterar samma kopieringar behöver använda samma SQLite-fil.
 
 ## Kontroller
 
@@ -49,6 +51,9 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
+npm run test:demo
 ```
 
-Inloggning med riktiga konton, katalogåtkomst, samarbetsbehörighet, spellisteskrivning och resultatlänkar har inte verifierats live. Molnmiljön blockerade direktåtkomst till leverantörernas utvecklarsajter. OAuth och Spotify-behörigheterna kontrollerades via Spotifys officiella GitHub-exempel och SDK. Apples anropsformat kontrollerades mot en arkiverad kopia av Apples API-referens. Testerna använder mockade svar och demodata. [Spotifys SDK](https://github.com/spotify/spotify-web-api-ts-sdk/blob/main/src/Scopes.ts) · [Arkiverad Apple-referens](https://github.com/He0xD4C0/PearMusic/tree/16cc6f429d99988723a8c82d6e8ccb6f7d83a9ce/docs/apple-music-api/applemusicapi)
+GitHub Actions kör kontrollerna vid push och pull request. HTTP-testet startar produktionsbygget i demoläge och provar båda riktningarna, inklusive katalogval, delvis misslyckade kopieringar och återupptagning efter omstart.
+
+Inloggning med riktiga konton, katalogåtkomst, samarbetsbehörighet, spellisteskrivning och resultatlänkar återstår att verifiera live. OAuth och Spotify-behörigheterna kontrollerades via Spotifys officiella GitHub-exempel och SDK. Apples anropsformat kontrollerades mot en arkiverad kopia av Apples API-referens. [Spotifys SDK](https://github.com/spotify/spotify-web-api-ts-sdk/blob/main/src/Scopes.ts) · [Arkiverad Apple-referens](https://github.com/He0xD4C0/PearMusic/tree/16cc6f429d99988723a8c82d6e8ccb6f7d83a9ce/docs/apple-music-api/applemusicapi)

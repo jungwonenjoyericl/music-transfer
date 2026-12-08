@@ -7,7 +7,7 @@ const versionSuffix = /(?:\(([^()]*)\)|\[([^[\]]*)\]|\s[-–—]\s((?:(?!\s[-–
 const featuredArtist = /^(?:feat\.?|featuring|ft\.?)\s/iu;
 const unbracketedVersion = /\s+(?:live (?:at|from|in|on)\s+.+|remix|cover version)\s*$/iu;
 
-function normalizeText(text: string): string {
+export function normalizeText(text: string): string {
   return text
     .normalize("NFKD")
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")

@@ -47,6 +47,17 @@ export interface TransferResult {
   copied: number;
   skipped: number;
   failed: number;
-  failures: { position: number; message: string }[];
+  remaining: number;
+  unconfirmed: number;
+  failures: { position: number; title?: string; message: string }[];
   url?: string;
+}
+
+export interface TransferProgress {
+  previewId: string;
+  direction: TransferDirection;
+  state: "pending" | "running" | "paused" | "completed" | "interrupted";
+  result: TransferResult;
+  message?: string;
+  retryAt?: number;
 }

@@ -5,7 +5,7 @@ import {
   requireSpotifySession,
 } from "@/lib/spotify-auth";
 import type { LookupTarget } from "@/lib/preview";
-import type { TransferTarget } from "@/lib/transfer";
+import { rateLimitRetryAt, WriteRejected, type TransferTarget } from "@/lib/transfer";
 import type { Track } from "@/lib/types";
 import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
 
@@ -73,15 +73,19 @@ async function spotifyRequest(url: URL, accessToken: string, body?: object): Pro
   }
 }
 
-async function readSpotifyResponse<T>(response: Response): Promise<T> {
-  if (response.status === 401) throw new AppError("Spotify-anslutningen har upphört. Anslut Spotify igen.", 401);
+function spotifyResponseError(response: Response): AppError | undefined {
+  if (response.status === 401) return new AppError("Spotify-anslutningen har upphört. Anslut Spotify igen.", 401);
   if (response.status === 403) {
-    throw new AppError("Spotify nekade åtkomst. Kontrollera behörigheten till spellistan och att kontot är tillagt i Spotify-appen.", 403);
+    return new AppError("Spotify nekade åtkomst. Kontrollera behörigheten till spellistan och att kontot är tillagt i Spotify-appen.", 403);
   }
-  if (response.status === 404) throw new AppError("Spotify kunde inte hitta spellistan eller visa den för ditt konto.", 404);
-  if (response.status === 429) throw new AppError("Spotify tar emot för många förfrågningar just nu. Vänta en stund och försök igen.", 429);
-  if (!response.ok) throw new AppError("Spotify kunde inte svara just nu. Försök igen.", 502);
+  if (response.status === 404) return new AppError("Spotify kunde inte hitta spellistan eller visa den för ditt konto.", 404);
+  if (response.status === 429) return new AppError("Spotify tar emot för många förfrågningar just nu.", 429);
+  if (!response.ok) return new AppError("Spotify kunde inte svara just nu. Försök igen.", 502);
+}
 
+async function readSpotifyResponse<T>(response: Response): Promise<T> {
+  const error = spotifyResponseError(response);
+  if (error) throw error;
   try {
     return (await response.json()) as T;
   } catch {
@@ -110,17 +114,29 @@ async function createSpotifyClient() {
 
   function send(url: URL, body?: object) {
     if (body && !session.canWrite) {
-      throw new AppError("Anslut Spotify igen och godkänn att appen får skapa privata spellistor.", 403);
+      throw new WriteRejected("Anslut Spotify igen och godkänn att appen får skapa privata spellistor.", 403);
     }
     return spotifyRequest(url, session.accessToken, body);
   }
 
   async function request(url: URL, body?: object) {
-    if (session.accessExpiresAt <= Date.now() + 30_000) await refresh();
+    async function refreshBeforeRequest() {
+      try {
+        await refresh();
+      } catch (error) {
+        if (body && error instanceof AppError) {
+          const retryAt = error.status === 401 ? undefined : Date.now() + 5000;
+          throw new WriteRejected(error.message, error.status, retryAt);
+        }
+        throw error;
+      }
+    }
+
+    if (session.accessExpiresAt <= Date.now() + 30_000) await refreshBeforeRequest();
     const accessToken = session.accessToken;
     let response = await send(url, body);
     if (response.status === 401) {
-      if (session.accessToken === accessToken) await refresh();
+      if (session.accessToken === accessToken) await refreshBeforeRequest();
       response = await send(url, body);
       if (response.status === 401) await clearSpotifySession();
     }
@@ -258,17 +274,29 @@ export async function spotifyLookupTarget(): Promise<LookupTarget> {
       // A filtered result can omit external_ids in Spotify Development Mode.
       return tracks.map((track) => ({ ...track, isrc: track.isrc ?? code }));
     },
-    search: (track) => search(`${track.title} ${track.artist}`),
+    search,
   };
+}
+
+function assertSpotifyWrite(response: Response, addingTracks = false): void {
+  const error = spotifyResponseError(response);
+  if (!error) return;
+  const { status } = response;
+  if (addingTracks && (status === 400 || status === 422)) {
+    throw new WriteRejected("Spotify kunde inte lägga till den här låten.", 422);
+  }
+  if (status === 429) throw new WriteRejected(error.message, status, rateLimitRetryAt(response));
+  if (status === 401 || status === 403 || status === 404) throw new WriteRejected(error.message, status);
+  throw error;
 }
 
 export async function spotifyTransferTarget(): Promise<TransferTarget> {
   const client = await createSpotifyClient();
   return {
     async create(name) {
-      const payload = await readSpotifyResponse<SpotifyPlaylistData>(
-        await client.post(spotifyUrl(playlistsPath), { name, public: false }),
-      );
+      const response = await client.post(spotifyUrl(playlistsPath), { name, public: false });
+      assertSpotifyWrite(response);
+      const payload = await readSpotifyResponse<SpotifyPlaylistData>(response);
       if (!payload.id || !/^[\da-zA-Z]{22}$/.test(payload.id)) {
         throw new AppError("Spotify bekräftade inte att spellistan skapades. Kontrollera Spotify innan du försöker igen.", 502);
       }
@@ -277,15 +305,12 @@ export async function spotifyTransferTarget(): Promise<TransferTarget> {
       const url = link?.origin === "https://open.spotify.com" ? link.href : undefined;
       return { id: payload.id, url };
     },
-    async append(playlistId, trackId) {
+    async append(playlistId, trackIds) {
       const response = await client.post(
         spotifyUrl(`/v1/playlists/${encodeURIComponent(playlistId)}/items`),
-        { uris: [`spotify:track:${trackId}`] },
+        { uris: trackIds.map((id) => `spotify:track:${id}`) },
       );
-      if ([400, 404, 409, 422].includes(response.status)) {
-        throw new AppError("Spotify kunde inte lägga till den här låten.", 422);
-      }
-      if (!response.ok) await readSpotifyResponse(response);
+      assertSpotifyWrite(response, true);
     },
   };
 }
