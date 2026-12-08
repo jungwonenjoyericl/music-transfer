@@ -9,11 +9,11 @@ import {
   ChevronDown,
   CircleAlert,
   Disc3,
-  FlaskConical,
+  Link2,
   ListMusic,
   LoaderCircle,
   LockKeyhole,
-  Music,
+  Play,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -22,6 +22,7 @@ import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
 import type { Track } from "@/lib/types";
 import type { PreviewResponse, SessionStatus, TransferProgress } from "@/lib/workflow-types";
 import { PreviewTracks, TransferSummary } from "./transfer-view";
+import { PlaylistCover, ProviderRoute, ServiceIcon, WorkflowSteps } from "./workflow-ui";
 
 type Provider = "spotify" | "apple";
 type Playlist = PreviewResponse["playlist"];
@@ -32,6 +33,7 @@ const services = [
 ] as const;
 
 const spotifyReturnKey = "musictransfer-spotify-return";
+const demoExample = { "spotify-to-apple": "kvallsskiftet", "apple-to-spotify": "studiofavoriter" };
 
 class RequestError extends Error {
   constructor(message: string, readonly status: number) {
@@ -75,17 +77,6 @@ function rememberTransfer(previewId?: string): void {
   window.history.replaceState(window.history.state, "", url);
 }
 
-function ServiceIcon({ provider }: { provider: Provider }) {
-  if (provider === "apple") {
-    return <span className="service-icon apple-icon" aria-hidden="true"><Music size={22} strokeWidth={2.8} /></span>;
-  }
-  return (
-    <span className="service-icon spotify-icon" aria-hidden="true">
-      <span className="spotify-mark"><i /><i /><i /></span>
-    </span>
-  );
-}
-
 export default function MusicTransfer() {
   const [direction, setDirection] = useState<TransferDirection>(defaultDirection);
   const [session, setSession] = useState<SessionStatus>();
@@ -117,6 +108,8 @@ export default function MusicTransfer() {
   const ready = accountsConnected && !needsSpotifyWrite;
   const previewId = preview?.previewId;
   const transferEnded = progress?.state === "completed" || progress?.state === "interrupted";
+  const workflowStep = progress || copyBusy ? 3 : preview ? 2 : ready ? 1 : 0;
+  const busy = Boolean(connecting) || previewBusy || copyBusy;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -270,14 +263,24 @@ export default function MusicTransfer() {
     clearPreview();
   }
 
-  async function loadPreview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!ready || !playlistId || connecting || previewBusy || copyBusy) return;
+  async function loadPreview(id: string, demoSession?: SessionStatus) {
     clearPreview();
     setPreviewBusy(true);
     const fallback = "Det gick inte att förhandsgranska spellistan. Försök igen.";
     try {
-      setPreview(await requestJson<PreviewResponse>("/api/preview", fallback, postJson({ playlistId, direction })));
+      if (demoSession) {
+        let current = demoSession;
+        if (!current.spotifyConnected) {
+          current = await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider: "spotify" }));
+          setSession(current);
+        }
+        if (!current.appleConnected) {
+          current = await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider: "apple" }));
+          setSession(current);
+        }
+        setPlaylistId(id);
+      }
+      setPreview(await requestJson<PreviewResponse>("/api/preview", fallback, postJson({ playlistId: id, direction })));
     } catch (error) {
       setPreviewError(errorText(error, fallback));
       if (error instanceof RequestError && error.status === 401) {
@@ -286,6 +289,11 @@ export default function MusicTransfer() {
     } finally {
       setPreviewBusy(false);
     }
+  }
+
+  function submitPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (ready && playlistId && !busy) void loadPreview(playlistId);
   }
 
   function selectCandidate(position: number, trackId: string | null) {
@@ -362,6 +370,7 @@ export default function MusicTransfer() {
 
   return (
     <>
+      <a className="skip-link" href="#connections">Till överföringen</a>
       <header className="topbar">
         <div className="shell topbar-inner">
           <div className="wordmark">
@@ -369,7 +378,7 @@ export default function MusicTransfer() {
             MusicTransfer
           </div>
           {session?.demo && (
-            <div className="demo-badge"><FlaskConical size={15} aria-hidden="true" /> Demoläge</div>
+            <div className="demo-badge"><i aria-hidden="true" /> Demoläge</div>
           )}
         </div>
       </header>
@@ -377,47 +386,41 @@ export default function MusicTransfer() {
       <main className="shell">
         <section className="hero" aria-labelledby="page-title">
           <div className="hero-copy">
-            <div className="hero-direction">
-              <span className="direction-label" aria-live="polite">
-                <span className={`direction-dot ${reverse ? "apple" : "spotify"}-dot`} />
-                {sourceName}
-                <ArrowRight size={14} aria-label="till" />
-                <span className={`direction-dot ${reverse ? "spotify" : "apple"}-dot`} />
-                {targetName}
-              </span>
-              <button
-                type="button"
-                className="direction-switch"
-                disabled={Boolean(connecting) || previewBusy || copyBusy}
-                onClick={switchDirection}
-              >
-                <ArrowLeftRight size={14} aria-hidden="true" /> Byt riktning
-              </button>
+            <div aria-live="polite"><ProviderRoute direction={direction} /></div>
+            <h1 id="page-title">Ta med din<br className="hero-break" /> <em>spellista.</em></h1>
+            <p>Kopiera mellan Spotify och Apple Music. Lyssna på föreslagna versioner innan du väljer.</p>
+            <div className="hero-actions">
+              {progress ? (
+                <a className="button button-accent" href="#transfer">Visa överföringen <ArrowRight size={17} aria-hidden="true" /></a>
+              ) : preview ? (
+                <a className="button button-accent" href="#review">Granska låtar <ArrowRight size={17} aria-hidden="true" /></a>
+              ) : session?.demo ? (
+                <button className="button button-accent" type="button" disabled={busy || Boolean(restoreId)} onClick={() => void loadPreview(demoExample[direction], session)}>
+                  {previewBusy ? <>Öppnar demon <LoaderCircle size={16} className="spin" aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Prova en spellista</>}
+                </button>
+              ) : (
+                <a className="button button-accent" href={ready ? "#playlist" : "#connections"}>
+                  {ready ? "Välj en spellista" : "Anslut dina tjänster"} <ArrowRight size={17} aria-hidden="true" />
+                </a>
+              )}
             </div>
-            <h1 id="page-title">Kopiera din <em>spellista.</em></h1>
-            <p>Granska låtträffarna och välj vilka låtar du vill kopiera.</p>
-          </div>
-          <div className="hero-art" aria-hidden="true">
-            <span className="art-sleeve">
-              <span className="sleeve-line" />
-              <span className="sleeve-bars"><i /><i /><i /><i /></span>
-            </span>
-            <span className="art-record"><span className="record-center" /></span>
-            <span className="art-sticker"><ArrowRight size={33} strokeWidth={2.35} /></span>
-            <span className="art-spark art-spark-one">✦</span>
-            <span className="art-spark art-spark-two">✦</span>
           </div>
         </section>
 
+        <WorkflowSteps active={workflowStep} hasPreview={Boolean(preview)} />
+
         <div className="dashboard">
           <div className="workspace">
-            <section className="panel" aria-labelledby="services-title">
-              <div className="section-heading">
-                <span className="step-number" aria-hidden="true">01</span>
-                <div>
+            <section className="panel" id="connections" aria-labelledby="services-title">
+              <div className="section-heading section-with-action">
+                <span className="section-icon" aria-hidden="true"><Link2 size={20} /></span>
+                <div className="section-name">
                   <h2 id="services-title">Anslut dina tjänster</h2>
-                  <p>{session?.demo ? "Prova flödet med exempeldata utan att ansluta dina konton." : `Anslut ${sourceName} som källa och ${targetName} som mål.`}</p>
+                  <p>{session?.demo ? "Anslut demokonton för att prova flödet." : "Välj varifrån och vart du vill kopiera."}</p>
                 </div>
+                <button type="button" className="button button-quiet direction-switch" disabled={busy} onClick={switchDirection}>
+                  <ArrowLeftRight size={16} aria-hidden="true" /> Byt riktning
+                </button>
               </div>
               {sessionError && (
                 <div className="notice error-notice" role="alert">
@@ -452,9 +455,11 @@ export default function MusicTransfer() {
                   const preparingApple = live && provider === "apple" && !appleReady;
                   const disabled = !session || Boolean(connecting) || previewBusy || copyBusy || preparingApple;
                   return (
-                    <div className="service-row" key={provider}>
-                      <ServiceIcon provider={provider} />
-                      <div className="service-name"><strong>{name}</strong><span>{index === 0 ? "Källa" : "Mål"}</span></div>
+                    <div className={`service-row service-${provider}`} key={provider}>
+                      <div className="service-main">
+                        <ServiceIcon provider={provider} />
+                        <div className="service-name"><strong>{name}</strong><span>{index === 0 ? "Källa" : "Mål"}</span></div>
+                      </div>
                       {connected ? (
                         <div className="service-state">
                           <span className="connection-badge"><Check size={14} aria-hidden="true" /> Ansluten</span>
@@ -485,12 +490,12 @@ export default function MusicTransfer() {
               </div>
             </section>
 
-            <section className="panel" aria-labelledby="playlist-title">
+            <section className="panel" id="playlist" aria-labelledby="playlist-title">
               <div className="section-heading">
-                <span className="step-number" aria-hidden="true">02</span>
+                <span className="section-icon" aria-hidden="true"><ListMusic size={20} /></span>
                 <div>
                   <h2 id="playlist-title">Välj en spellista</h2>
-                  <p>{reverse ? "Välj en spellista som du kan redigera i ditt Apple Music-bibliotek." : "Välj en spellista som du äger eller samarbetar på."}</p>
+                  <p>{ready ? `Välj från ${sourceName}.` : "Anslut båda tjänsterna för att se dina spellistor."}</p>
                 </div>
               </div>
               {playlistError && (
@@ -505,7 +510,7 @@ export default function MusicTransfer() {
                   </div>
                 </div>
               )}
-              <form className="playlist-form" onSubmit={(event) => void loadPreview(event)}>
+              <form className="playlist-form" onSubmit={submitPreview}>
                 <div className="select-shell playlist-picker">
                   <ListMusic size={20} aria-hidden="true" className="select-icon" />
                   <select
@@ -529,7 +534,12 @@ export default function MusicTransfer() {
                   {previewBusy ? <>Söker låtträffar <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Förhandsgranska <ArrowRight size={17} aria-hidden="true" /></>}
                 </button>
               </form>
-              {playlistDetails && <p className="playlist-meta">{playlistDetails}</p>}
+              {selectedPlaylist && !preview && (
+                <div className="playlist-selection">
+                  <PlaylistCover playlist={selectedPlaylist} />
+                  <div><strong>{selectedPlaylist.name}</strong>{playlistDetails && <span>{playlistDetails}</span>}</div>
+                </div>
+              )}
               {previewError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{previewError}</p>}
             </section>
 
@@ -545,7 +555,7 @@ export default function MusicTransfer() {
             )}
           </div>
 
-          <div className="sidebar">
+          <div className="sidebar" id="transfer">
             <TransferSummary
               preview={preview}
               progress={progress}
@@ -555,6 +565,7 @@ export default function MusicTransfer() {
               copy={() => void copyPlaylist()}
               demo={session?.demo ?? false}
               targetName={targetName}
+              direction={direction}
             />
             {restoreId && !progress && copyError && (
               <button className="button button-outline" type="button" disabled={!accountsConnected} onClick={() => {
@@ -564,7 +575,7 @@ export default function MusicTransfer() {
             )}
             <div className="privacy-note">
               <span aria-hidden="true"><LockKeyhole size={17} /></span>
-              <p>Vi läser källspellistan i {sourceName} och kopierar låtreferenser till {targetName}.</p>
+              <p>Din ursprungliga spellista finns kvar i {sourceName}.</p>
             </div>
           </div>
         </div>

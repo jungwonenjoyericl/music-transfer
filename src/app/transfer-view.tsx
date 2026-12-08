@@ -1,18 +1,21 @@
 import {
+  ArrowDown,
   ArrowUpRight,
   Check,
   ChevronDown,
   CircleAlert,
   Disc3,
+  Headphones,
   LoaderCircle,
-  Music,
   Search,
+  Send,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { directions } from "@/lib/direction";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { directions, type TransferDirection } from "@/lib/direction";
 import type { Track } from "@/lib/types";
 import type { PreviewResponse, TransferProgress } from "@/lib/workflow-types";
 import { CandidatePreview, candidateDetails, durationLabel, type PreviewPlayback } from "./candidate-preview";
+import { PlaylistCover, ProviderRoute } from "./workflow-ui";
 
 type PreviewRow = PreviewResponse["rows"][number];
 
@@ -182,16 +185,26 @@ export function PreviewTracks({
   onSearch: (position: number, query: string, signal: AbortSignal) => Promise<Track[]>;
   onChooseMatch: (position: number, candidate: Track) => void;
 }) {
-  const [issuesOnly, setIssuesOnly] = useState(false);
+  const [filter, setFilter] = useState<"all" | "issues" | "selected">("all");
   const [searchPosition, setSearchPosition] = useState<number>();
   const [activeEmbed, setActiveEmbed] = useState<string>();
   const activeAudio = useRef<HTMLAudioElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const { targetName } = directions[preview.direction];
   const issues = preview.rows.filter(({ status }) => status === "uncertain" || status === "missing");
-  const visibleRows = issuesOnly ? issues : preview.rows;
+  const selected = preview.rows.filter(({ selectedId }) => selectedId !== null);
+  const filters = [
+    { id: "all", label: "Alla låtar", rows: preview.rows },
+    { id: "issues", label: "Osäkra och saknade", rows: issues },
+    { id: "selected", label: "Valda", rows: selected },
+  ] as const;
+  const visibleRows = filter === "issues" ? issues : filter === "selected" ? selected : preview.rows;
+  const closeEmbed = useCallback((id: string) => {
+    setActiveEmbed((current) => current === id ? undefined : current);
+  }, []);
   const playback: PreviewPlayback = {
     activeEmbed,
+    closeEmbed,
     startAudio(audio) {
       if (activeAudio.current !== audio) activeAudio.current?.pause();
       activeAudio.current = audio;
@@ -204,29 +217,31 @@ export function PreviewTracks({
   };
 
   return (
-    <section className="panel preview-panel" aria-labelledby="preview-title">
+    <section className="panel preview-panel" id="review" aria-labelledby="preview-title">
       <div className="section-heading">
-        <span className="step-number" aria-hidden="true">03</span>
+        <span className="section-icon" aria-hidden="true"><Headphones size={20} /></span>
         <div>
           <h2 id="preview-title" tabIndex={-1}>Granska låtträffar</h2>
-          <p>Lyssna på osäkra träffar och välj vilka versioner du vill kopiera.</p>
+          <p>Lyssna på förslagen och välj vilka versioner du vill kopiera.</p>
         </div>
       </div>
       <div className="review-playlist">
-        <div className="review-playlist-icon" aria-hidden="true"><Music size={19} /></div>
-        <div><strong>{preview.playlist.name}</strong><span>{preview.rows.length} låtar i originalordning</span></div>
+        <PlaylistCover playlist={preview.playlist} />
+        <div><strong>{preview.playlist.name}</strong><span>{preview.rows.length} låtar · {directions[preview.direction].sourceName}</span></div>
       </div>
       {preview.rows.length > 0 && (
-        <div className="review-filters" role="group" aria-label="Filtrera låtträffar">
-          <button type="button" className="button button-outline" aria-pressed={!issuesOnly} onClick={() => setIssuesOnly(false)}>
-            Alla låtar ({preview.rows.length})
-          </button>
-          <button type="button" className="button button-outline" aria-pressed={issuesOnly} onClick={() => {
-            setIssuesOnly(true);
-            setSearchPosition(undefined);
-          }}>
-            Osäkra och saknade ({issues.length})
-          </button>
+        <div className="review-controls">
+          <div className="review-filters" role="group" aria-label="Filtrera låtträffar">
+            {filters.map(({ id, label, rows }) => (
+              <button key={id} type="button" className="review-filter" aria-pressed={filter === id} onClick={() => {
+                setFilter(id);
+                setSearchPosition(undefined);
+              }}>
+                {label} <span>{rows.length}</span>
+              </button>
+            ))}
+          </div>
+          <a className="button button-quiet review-jump" href="#transfer">Till kopiering <ArrowDown size={13} aria-hidden="true" /></a>
         </div>
       )}
       {visibleRows.length > 0 ? (
@@ -243,7 +258,9 @@ export function PreviewTracks({
                   <strong>{row.track.title}</strong>
                   <span>{[row.track.artist, duration].filter(Boolean).join(" · ")}</span>
                 </div>
-                <span className={`match-badge match-${row.status}`}><i aria-hidden="true" />{matchLabels[row.status]}</span>
+                <span className={`match-badge match-${reviewVersion && chosen ? "chosen" : row.status}`}>
+                  <i aria-hidden="true" />{reviewVersion && chosen ? "Version vald" : matchLabels[row.status]}
+                </span>
                 <div className="track-actions">
                   {!reviewVersion && row.candidates.length > 0 ? (
                     <div className="select-shell track-picker">
@@ -315,7 +332,11 @@ export function PreviewTracks({
             );
           })}
         </ol>
-      ) : <p className="empty-review">{issuesOnly ? "Inga osäkra eller saknade träffar." : "Spellistan innehåller inga låtar."}</p>}
+      ) : (
+        <p className="empty-review">
+          {filter === "issues" ? "Inga osäkra eller saknade träffar." : filter === "selected" ? "Inga låtar är valda ännu." : "Spellistan innehåller inga låtar."}
+        </p>
+      )}
     </section>
   );
 }
@@ -342,6 +363,7 @@ function ProgressSummary({
   const interrupted = state === "interrupted";
   const finished = complete || interrupted;
   const warning = interrupted || state === "paused" || result.failed > 0;
+  const selected = result.copied + result.failed + result.remaining + result.unconfirmed;
   let title = busy || state === "running" ? "Kopiering pågår" : "Kopieringen är pausad";
   if (interrupted) title = "Kopieringen avbröts";
   if (complete) {
@@ -350,7 +372,7 @@ function ProgressSummary({
   }
 
   return (
-    <section className="panel summary-panel" aria-labelledby="result-title">
+    <section className={`panel summary-panel${finished && !warning ? " completed-panel" : ""}`} aria-labelledby="result-title">
       <div role="status">
         {(finished || warning || busy) && (
           <div className={`result-icon${warning ? " result-warning" : ""}`} aria-hidden="true">
@@ -359,6 +381,10 @@ function ProgressSummary({
         )}
         <h2 id="result-title" tabIndex={-1}>{title}</h2>
         <p className="summary-playlist">{result.name}</p>
+        <ProviderRoute direction={progress.direction} />
+        {!finished && selected > 0 && (
+          <progress className="transfer-meter" aria-label="Bearbetade låtar" value={result.copied + result.failed} max={selected} />
+        )}
         <dl className="summary-stats">
           <div><dt>Kopierade</dt><dd>{result.copied}</dd></div>
           <div><dt>Överhoppade</dt><dd>{result.skipped}</dd></div>
@@ -394,6 +420,7 @@ function ProgressSummary({
           {busy ? "Kopierar…" : state === "running" ? "Kontrollera status" : "Fortsätt kopiera"}
         </button>
       )}
+      {finished && <a className="button button-quiet result-link" href="#playlist">Välj en annan spellista</a>}
     </section>
   );
 }
@@ -407,6 +434,7 @@ export function TransferSummary({
   copy,
   demo,
   targetName,
+  direction,
 }: {
   preview?: PreviewResponse;
   progress?: TransferProgress;
@@ -416,6 +444,7 @@ export function TransferSummary({
   copy: () => void;
   demo: boolean;
   targetName: string;
+  direction: TransferDirection;
 }) {
   if (progress) return <ProgressSummary {...{ progress, busy, blocked, error, copy, demo, targetName }} />;
 
@@ -425,12 +454,16 @@ export function TransferSummary({
   return (
     <section className="panel summary-panel" aria-labelledby="summary-title">
       <div className="summary-heading">
-        <span className="step-number step-accent" aria-hidden="true">04</span>
+        <span className="section-icon" aria-hidden="true"><Send size={19} /></span>
         <h2 id="summary-title">Överföring</h2>
       </div>
+      <ProviderRoute direction={direction} />
       {preview ? (
         <>
-          <div className="summary-selected"><Disc3 size={20} aria-hidden="true" /><strong>{preview.playlist.name}</strong></div>
+          <div className="summary-selected"><PlaylistCover playlist={preview.playlist} /><strong>{preview.playlist.name}</strong></div>
+          {preview.rows.length > 0 && (
+            <meter className="transfer-meter" aria-label="Valda låtar" value={selected} max={preview.rows.length} />
+          )}
           <dl className="summary-stats" aria-live="polite">
             <div><dt>Att kopiera</dt><dd>{selected}</dd></div>
             <div><dt>Hoppas över</dt><dd>{skipped}</dd></div>
@@ -449,7 +482,7 @@ export function TransferSummary({
       {preview && selected === 0 && preview.rows.length > 0 && (
         <p className="summary-caption">Välj minst en låt för att kopiera.</p>
       )}
-      {selected > 0 && <p className="summary-caption">{demo ? "Du testar kopieringen med exempeldata." : "En ny spellista skapas när du klickar på Kopiera."}</p>}
+      {selected > 0 && !demo && <p className="summary-caption">Skapar en ny spellista i {targetName}.</p>}
     </section>
   );
 }

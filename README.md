@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Öppna [MusicTransfer lokalt](http://127.0.0.1:3000). Märket **Demoläge** visas överst. Anslut båda demotjänsterna och välj en riktning:
+Öppna [MusicTransfer lokalt](http://127.0.0.1:3000). Klicka på **Prova en spellista** för att öppna ett färdigt exempel i den valda riktningen. Du kan också ansluta båda demotjänsterna och välja en lista själv:
 
 - **Spotify → Apple Music:** Välj **Kvällsskiftet**. **Nattbussen hem** visar ett delvis misslyckat resultat.
 - **Apple Music → Spotify:** Klicka på **Byt riktning** och välj **Studiofavoriter**. **Sena tåget** visar ett delvis misslyckat resultat.

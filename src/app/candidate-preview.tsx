@@ -1,9 +1,10 @@
 import { ArrowUpRight, Check, Pause, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Track } from "@/lib/types";
 
 export interface PreviewPlayback {
   activeEmbed?: string;
+  closeEmbed: (id: string) => void;
   startAudio: (audio: HTMLAudioElement) => void;
   toggleEmbed: (id: string) => void;
 }
@@ -38,6 +39,8 @@ export function CandidatePreview({
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [audioFailed, setAudioFailed] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [length, setLength] = useState(0);
   const playbackId = `${scope}-${track.id}`;
   const trackName = `${track.title} – ${track.artist}`;
   const details = candidateDetails(track);
@@ -45,11 +48,19 @@ export function CandidatePreview({
   const spotifyId = /^https:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]{22})$/.exec(track.providerUrl ?? "")?.[1];
   const showEmbed = !hasClip && Boolean(spotifyId);
   const embedOpen = playback.activeEmbed === playbackId;
+  const { closeEmbed } = playback;
 
   useEffect(() => {
     const audio = audioRef.current;
-    return () => audio?.pause();
-  }, []);
+    return () => {
+      audio?.pause();
+      closeEmbed(playbackId);
+    };
+  }, [closeEmbed, playbackId]);
+
+  useEffect(() => {
+    if (locked) audioRef.current?.pause();
+  }, [locked]);
 
   function toggleAudio() {
     const audio = audioRef.current;
@@ -79,21 +90,49 @@ export function CandidatePreview({
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
+          onTimeUpdate={({ currentTarget }) => setElapsed(currentTarget.currentTime)}
+          onDurationChange={({ currentTarget }) => {
+            setLength(Number.isFinite(currentTarget.duration) ? currentTarget.duration : 0);
+          }}
           onError={() => setAudioFailed(true)}
         />
       )}
-      <div className="candidate-actions">
-        {hasClip && (
+      {hasClip && (
+        <div className="audio-player">
           <button
             type="button"
-            className="button button-outline"
+            className="audio-toggle"
             aria-label={`${playing ? "Pausa" : "Spela"} förhandsklipp av ${trackName}`}
             onClick={toggleAudio}
           >
-            {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-            {playing ? "Pausa" : "Spela klipp"}
+            {playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
           </button>
-        )}
+          <div className="audio-timeline">
+            <label htmlFor={`clip-${playbackId}`}>
+              {playing ? "Spelar förhandsklipp" : "Förhandsklipp"}
+              {length > 0 && <span>{durationLabel(Math.floor(elapsed) * 1000)} / {durationLabel(length * 1000)}</span>}
+            </label>
+            <input
+              id={`clip-${playbackId}`}
+              type="range"
+              min={0}
+              max={length || 1}
+              step={0.1}
+              value={elapsed}
+              style={{ "--played": `${length > 0 ? Math.min(100, elapsed / length * 100) : 0}%` } as CSSProperties}
+              disabled={length === 0}
+              aria-label={`Spola i förhandsklipp av ${track.title}`}
+              onChange={(event) => {
+                if (!audioRef.current) return;
+                const next = event.target.valueAsNumber;
+                audioRef.current.currentTime = next;
+                setElapsed(next);
+              }}
+            />
+          </div>
+        </div>
+      )}
+      <div className="candidate-actions">
         {showEmbed && (
           <button
             type="button"
@@ -106,7 +145,7 @@ export function CandidatePreview({
           </button>
         )}
         {selected ? (
-          <span className="candidate-selected"><Check size={15} aria-hidden="true" /> Vald till spellistan</span>
+          <span className="candidate-selected" role="status"><Check size={15} aria-hidden="true" /> Vald till spellistan</span>
         ) : (
           <button type="button" className="button button-accent" disabled={locked} onClick={onChoose}>
             Välj till spellistan
