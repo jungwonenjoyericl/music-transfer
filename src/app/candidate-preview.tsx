@@ -19,6 +19,21 @@ export function candidateDetails(track: Track): string {
   return [track.album, durationLabel(track.durationMs)].filter(Boolean).join(" · ");
 }
 
+function getEmbed(track: Track) {
+  const url = track.providerUrl;
+  if (!url || track.embeddable === false) return;
+
+  const spotifyId = /^https:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]{22})$/.exec(url)?.[1];
+  if (spotifyId) return { provider: "spotify", name: "Spotify", src: `https://open.spotify.com/embed/track/${spotifyId}` };
+
+  const youtubeId = /^https:\/\/music\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(url)?.[1];
+  if (youtubeId) return { provider: "youtube", name: "YouTube", src: `https://www.youtube-nocookie.com/embed/${youtubeId}` };
+
+  if (/^https:\/\/(?:www\.)?soundcloud\.com\/[^/?#]+\/[^/?#]+\/?$/.test(url)) {
+    return { provider: "soundcloud", name: "SoundCloud", src: `https://w.soundcloud.com/player/?url=${encodeURIComponent(url)}&auto_play=false` };
+  }
+}
+
 export function CandidatePreview({
   track,
   scope,
@@ -45,8 +60,7 @@ export function CandidatePreview({
   const trackName = `${track.title} – ${track.artist}`;
   const details = candidateDetails(track);
   const hasClip = Boolean(track.previewUrl && !audioFailed);
-  const spotifyId = /^https:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]{22})$/.exec(track.providerUrl ?? "")?.[1];
-  const showEmbed = !hasClip && Boolean(spotifyId);
+  const embed = !hasClip ? getEmbed(track) : undefined;
   const embedOpen = playback.activeEmbed === playbackId;
   const { closeEmbed } = playback;
 
@@ -59,8 +73,11 @@ export function CandidatePreview({
   }, [closeEmbed, playbackId]);
 
   useEffect(() => {
-    if (locked) audioRef.current?.pause();
-  }, [locked]);
+    if (locked) {
+      audioRef.current?.pause();
+      closeEmbed(playbackId);
+    }
+  }, [locked, closeEmbed, playbackId]);
 
   function toggleAudio() {
     const audio = audioRef.current;
@@ -133,7 +150,7 @@ export function CandidatePreview({
         </div>
       )}
       <div className="candidate-actions">
-        {showEmbed && (
+        {embed && (
           <button
             type="button"
             className="button button-outline"
@@ -141,7 +158,7 @@ export function CandidatePreview({
             onClick={() => playback.toggleEmbed(playbackId)}
           >
             {embedOpen ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-            {embedOpen ? "Stäng Spotify-spelaren" : "Lyssna i Spotify-spelaren"}
+            {embedOpen ? `Stäng ${embed.name}-spelaren` : `Lyssna i ${embed.name}-spelaren`}
           </button>
         )}
         {selected ? (
@@ -157,17 +174,19 @@ export function CandidatePreview({
           </a>
         )}
       </div>
-      {!hasClip && !showEmbed && (
+      {!hasClip && !embed && (
         <p className="candidate-note" role={audioFailed ? "status" : undefined}>
           {audioFailed ? "Klippet gick inte att spela." : "Inget förhandsklipp tillgängligt."}
         </p>
       )}
-      {showEmbed && embedOpen && (
+      {embed && embedOpen && (
         <iframe
-          className="candidate-embed"
-          src={`https://open.spotify.com/embed/track/${spotifyId}`}
-          title={`Spotify-spelare för ${trackName}`}
-          allow="autoplay; encrypted-media"
+          className={`candidate-embed candidate-embed-${embed.provider}`}
+          src={embed.src}
+          title={`${embed.name}-spelare för ${trackName}`}
+          allow="encrypted-media"
+          allowFullScreen={embed.provider === "youtube"}
+          referrerPolicy="strict-origin-when-cross-origin"
         />
       )}
     </div>

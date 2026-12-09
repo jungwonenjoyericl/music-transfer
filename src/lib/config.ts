@@ -1,13 +1,22 @@
 import { AppError } from "./errors";
+import { providerIds, type Provider } from "./direction";
+
+const providerVariables: Record<Provider, string[]> = {
+  spotify: ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"],
+  apple: ["APPLE_MUSIC_TEAM_ID", "APPLE_MUSIC_KEY_ID", "APPLE_MUSIC_PRIVATE_KEY"],
+  soundcloud: ["SOUNDCLOUD_CLIENT_ID", "SOUNDCLOUD_CLIENT_SECRET"],
+  youtube: ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"],
+};
+
+export function providerConfigured(provider: Provider): boolean {
+  return providerVariables[provider].every((key) => {
+    const value = process.env[key]?.trim();
+    return Boolean(value && !value.startsWith("your_"));
+  });
+}
 
 export function isDemoMode(): boolean {
-  return process.env.MUSIC_TRANSFER_MODE === "demo" || ![
-    process.env.SPOTIFY_CLIENT_ID,
-    process.env.SPOTIFY_CLIENT_SECRET,
-    process.env.APPLE_MUSIC_TEAM_ID,
-    process.env.APPLE_MUSIC_KEY_ID,
-    process.env.APPLE_MUSIC_PRIVATE_KEY,
-  ].every((value) => value?.trim() && !value.startsWith("your_"));
+  return process.env.MUSIC_TRANSFER_MODE === "demo" || providerIds.filter(providerConfigured).length < 2;
 }
 
 export function appOrigin(): string {

@@ -1,4 +1,4 @@
-import type { TransferDirection } from "./direction";
+import type { Provider, TransferDirection } from "./direction";
 import type { MatchStatus, Track } from "./types";
 
 export interface SourcePlaylist {
@@ -17,6 +17,7 @@ export interface SourceTrack {
 
 export interface SessionStatus {
   demo: boolean;
+  providers: Record<Provider, { available: boolean; connected: boolean; canWrite: boolean }>;
   spotifyConnected: boolean;
   spotifyCanWrite: boolean;
   appleConnected: boolean;

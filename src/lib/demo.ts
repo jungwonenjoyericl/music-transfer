@@ -1,4 +1,4 @@
-import { directions, type TransferDirection } from "./direction";
+import { demoExamples, directions, type Provider, type TransferDirection } from "./direction";
 import { AppError } from "./errors";
 import { normalizeText } from "./matching";
 import type { LookupTarget } from "./preview";
@@ -66,7 +66,7 @@ function demoCatalog(provider: string): Track[] {
 }
 
 const spotifyLists = [
-  { id: "kvallsskiftet", name: "Kvällsskiftet", positions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+  { id: demoExamples.spotify, name: "Kvällsskiftet", positions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
   { id: "sondag-i-juni", name: "Söndag i juni", positions: [1, 10, 4, 11, 8] },
   {
     id: "nattbussen-hem",
@@ -77,7 +77,7 @@ const spotifyLists = [
 ];
 
 const appleLists = [
-  { id: "studiofavoriter", name: "Studiofavoriter", positions: [2, 1, 3, 0, 6, 8, 9, 10] },
+  { id: demoExamples.apple, name: "Studiofavoriter", positions: [2, 1, 3, 0, 6, 8, 9, 10] },
   {
     id: "sena-taget",
     name: "Sena tåget",
@@ -86,22 +86,25 @@ const appleLists = [
   },
 ];
 
-function demoLists(direction: TransferDirection) {
-  return direction === "apple-to-spotify" ? appleLists : spotifyLists;
-}
+const lists: Record<Provider, (typeof spotifyLists)[number][]> = {
+  spotify: spotifyLists,
+  apple: appleLists,
+  soundcloud: [{ id: demoExamples.soundcloud, name: "Nattljus", positions: [7, 3, 1, 6, 8, 11] }],
+  youtube: [{ id: demoExamples.youtube, name: "Söndagsmix", positions: [4, 3, 10, 8, 7, 0] }],
+};
 
 function demoPlaylist({ positions, ...list }: (typeof spotifyLists)[number]): SourcePlaylist {
   return { ...list, owner: "Demobibliotek", trackCount: positions.length };
 }
 
 export function demoPlaylists(direction: TransferDirection): SourcePlaylist[] {
-  return demoLists(direction).map(demoPlaylist);
+  return lists[directions[direction].source].map(demoPlaylist);
 }
 
 export function readDemoPlaylist(id: string, direction: TransferDirection) {
-  const list = demoLists(direction).find((playlist) => playlist.id === id);
-  if (!list) throw new AppError("Demospellistan finns inte.", 404);
   const { source } = directions[direction];
+  const list = lists[source].find((playlist) => playlist.id === id);
+  if (!list) throw new AppError("Demospellistan finns inte.", 404);
   return {
     playlist: demoPlaylist(list),
     tracks: list.positions.map<SourceTrack>((position) => {
@@ -115,7 +118,7 @@ export function readDemoPlaylist(id: string, direction: TransferDirection) {
 }
 
 export function demoLookupTarget(direction: TransferDirection): LookupTarget {
-  const catalog = demoCatalog(direction === "apple-to-spotify" ? "spotify" : "apple");
+  const catalog = demoCatalog(directions[direction].target);
   return {
     async byIsrc(isrc) {
       return catalog.filter((track) => track.isrc === isrc);
@@ -132,15 +135,15 @@ export function demoLookupTarget(direction: TransferDirection): LookupTarget {
 }
 
 export function demoTransferTarget(playlistId: string, direction: TransferDirection): TransferTarget {
-  const provider = direction === "apple-to-spotify" ? "spotify" : "apple";
-  const failingList = provider === "spotify" ? "sena-taget" : "nattbussen-hem";
+  const { target: provider, targetName } = directions[direction];
+  const failing = playlistId === "sena-taget" || playlistId === "nattbussen-hem";
   return {
     async create() {
       return { id: `demo-${provider}-playlist` };
     },
     async append(_id, trackIds) {
-      if (playlistId === failingList && trackIds.includes(`${provider}-06`)) {
-        throw new WriteRejected(`Demoläget simulerade att ${directions[direction].targetName} avvisade låten.`, 422);
+      if (failing && trackIds.includes(`${provider}-06`)) {
+        throw new WriteRejected(`Demoläget simulerade att ${targetName} avvisade låten.`, 422);
       }
     },
   };

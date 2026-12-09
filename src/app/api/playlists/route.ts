@@ -1,8 +1,7 @@
-import { getApplePlaylists } from "@/lib/apple";
+import { providerAdapter } from "@/lib/catalog";
 import { demoPlaylists } from "@/lib/demo";
-import { defaultDirection, parseDirection } from "@/lib/direction";
+import { defaultDirection, directions, parseDirection } from "@/lib/direction";
 import { AppError, errorResponse, jsonResponse } from "@/lib/errors";
-import { getSpotifyPlaylists } from "@/lib/spotify";
 import { assertDirectionAccess, requireSession } from "@/lib/workflow-session";
 
 export async function GET(request: Request) {
@@ -11,13 +10,11 @@ export async function GET(request: Request) {
     const direction = parseDirection(value ?? defaultDirection);
     if (!direction) throw new AppError("Välj en överföringsriktning.");
 
-    const session = await requireSession();
+    const session = await requireSession(direction);
     assertDirectionAccess(session, direction);
     if (session.demo) return jsonResponse({ playlists: demoPlaylists(direction) });
 
-    const playlists = direction === "apple-to-spotify"
-      ? await getApplePlaylists(session.apple.token)
-      : await getSpotifyPlaylists();
+    const playlists = await providerAdapter(directions[direction].source, session).playlists();
     return jsonResponse({ playlists });
   } catch (error) {
     return errorResponse(error);

@@ -1,13 +1,17 @@
 import Image from "next/image";
-import { ArrowRight, Check, Disc3, Headphones, Link2, ListMusic, Music, Send } from "lucide-react";
-import { directions, type TransferDirection } from "@/lib/direction";
+import { ArrowRight, Check, CirclePlay, Cloud, Disc3, Headphones, Link2, ListMusic, Music, Send } from "lucide-react";
+import { directions, type Provider, type TransferDirection } from "@/lib/direction";
 import type { SourcePlaylist } from "@/lib/workflow-types";
-
-type Provider = (typeof directions)[TransferDirection]["source"];
 
 export function ServiceIcon({ provider }: { provider: Provider }) {
   if (provider === "apple") {
     return <span className="service-icon apple-icon" aria-hidden="true"><Music size={19} strokeWidth={2.5} /></span>;
+  }
+  if (provider === "soundcloud") {
+    return <span className="service-icon soundcloud-icon" aria-hidden="true"><Cloud size={21} strokeWidth={2.5} /></span>;
+  }
+  if (provider === "youtube") {
+    return <span className="service-icon youtube-icon" aria-hidden="true"><CirclePlay size={22} strokeWidth={2.4} /></span>;
   }
   return (
     <span className="service-icon spotify-icon" aria-hidden="true">
@@ -17,8 +21,7 @@ export function ServiceIcon({ provider }: { provider: Provider }) {
 }
 
 export function ProviderRoute({ direction }: { direction: TransferDirection }) {
-  const { source, sourceName, targetName } = directions[direction];
-  const target = source === "spotify" ? "apple" : "spotify";
+  const { source, target, sourceName, targetName } = directions[direction];
   return (
     <div className="provider-route" role="group" aria-label={`Från ${sourceName} till ${targetName}`}>
       <span><ServiceIcon provider={source} /> {sourceName}</span>

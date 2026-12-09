@@ -6,7 +6,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "MusicTransfer",
-  description: "Kopiera en spellista mellan Spotify och Apple Music.",
+  description: "Kopiera spellistor mellan Spotify, Apple Music, SoundCloud och YouTube Music.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

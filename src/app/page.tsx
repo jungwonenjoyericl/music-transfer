@@ -17,23 +17,17 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { defaultDirection, directions, parseDirection, type TransferDirection } from "@/lib/direction";
+import { defaultDirection, demoExamples, directions, getDirection, isProvider, parseDirection, providerIds, providers, type Provider, type TransferDirection } from "@/lib/direction";
 import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
 import type { Track } from "@/lib/types";
 import type { PreviewResponse, SessionStatus, TransferProgress } from "@/lib/workflow-types";
 import { PreviewTracks, TransferSummary } from "./transfer-view";
 import { PlaylistCover, ProviderRoute, ServiceIcon, WorkflowSteps } from "./workflow-ui";
 
-type Provider = "spotify" | "apple";
 type Playlist = PreviewResponse["playlist"];
 
-const services = [
-  { provider: "spotify", name: "Spotify" },
-  { provider: "apple", name: "Apple Music" },
-] as const;
-
-const spotifyReturnKey = "musictransfer-spotify-return";
-const demoExample = { "spotify-to-apple": "kvallsskiftet", "apple-to-spotify": "studiofavoriter" };
+const oauthProviders = ["spotify", "soundcloud", "youtube"] as const;
+const oauthReturnKey = "musictransfer-oauth-return";
 
 class RequestError extends Error {
   constructor(message: string, readonly status: number) {
@@ -100,12 +94,13 @@ export default function MusicTransfer() {
   const [restoreId, setRestoreId] = useState<string>();
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const live = session?.demo === false;
-  const reverse = direction === "apple-to-spotify";
-  const { sourceName, targetName } = directions[direction];
-  const orderedServices = reverse ? [services[1], services[0]] : services;
-  const needsSpotifyWrite = reverse && Boolean(session?.spotifyConnected && !session.spotifyCanWrite);
-  const accountsConnected = Boolean(session?.spotifyConnected && session.appleConnected);
-  const ready = accountsConnected && !needsSpotifyWrite;
+  const { source, target, sourceName, targetName } = directions[direction];
+  const sourceAccount = session?.providers[source];
+  const targetAccount = session?.providers[target];
+  const needsWrite = Boolean(targetAccount?.connected && !targetAccount.canWrite);
+  const ready = Boolean(sourceAccount?.available && sourceAccount.connected && targetAccount?.available && targetAccount.connected && !needsWrite);
+  const includesApple = source === "apple" || target === "apple";
+  const loadAppleKit = live && includesApple && session?.providers.apple.available;
   const previewId = preview?.previewId;
   const transferEnded = progress?.state === "completed" || progress?.state === "interrupted";
   const workflowStep = progress || copyBusy ? 3 : preview ? 2 : ready ? 1 : 0;
@@ -119,18 +114,22 @@ export default function MusicTransfer() {
         if (controller.signal.aborted) return;
         const url = new URL(window.location.href);
         const savedDirection = parseDirection(url.searchParams.get("direction"));
-        if (savedDirection) setDirection(savedDirection);
-        const spotifyStatus = url.searchParams.get("spotify");
-        if (spotifyStatus === "denied") {
-          setConnectionError("Spotify-åtkomst nekades. Godkänn behörigheten för överföringen och kontrollera att ditt konto har tillgång till Spotify-appen.");
-        } else if (spotifyStatus === "error") {
-          setConnectionError("Spotify kunde inte anslutas. Försök igen.");
-        }
-        if (spotifyStatus) {
-          const previous = sessionStorage.getItem(spotifyReturnKey);
+        const available = providerIds.filter((provider) => status.providers[provider].available);
+        const configuredDirection = available.length >= 2 ? getDirection(available[0], available[1]) : undefined;
+        if (savedDirection || configuredDirection) setDirection(savedDirection ?? configuredDirection ?? defaultDirection);
+        const returningProvider = oauthProviders.find((provider) => url.searchParams.has(provider));
+        if (returningProvider) {
+          const result = url.searchParams.get(returningProvider);
+          const name = providers[returningProvider];
+          if (result === "denied") {
+            setConnectionError(`Åtkomst till ${name} nekades. Kontrollera att kontot har tillgång och godkänn behörigheten för överföringen.`);
+          } else if (result === "error") {
+            setConnectionError(`${name} kunde inte anslutas. Försök igen.`);
+          }
+          const previous = sessionStorage.getItem(oauthReturnKey);
           if (previous) url.searchParams.set("transfer", previous);
-          sessionStorage.removeItem(spotifyReturnKey);
-          url.searchParams.delete("spotify");
+          sessionStorage.removeItem(oauthReturnKey);
+          url.searchParams.delete(returningProvider);
           window.history.replaceState(window.history.state, "", url);
         }
         setRestoreId(url.searchParams.get("transfer") || undefined);
@@ -143,7 +142,7 @@ export default function MusicTransfer() {
   }, [sessionAttempt]);
 
   useEffect(() => {
-    if (!accountsConnected || !restoreId) return;
+    if (!session || !restoreId) return;
     const controller = new AbortController();
     const fallback = "Det gick inte att läsa sparad kopieringsstatus.";
     requestJson<TransferProgress>(transferStatusUrl(restoreId), fallback, { signal: controller.signal })
@@ -163,10 +162,10 @@ export default function MusicTransfer() {
         }
       });
     return () => controller.abort();
-  }, [accountsConnected, restoreId, restoreAttempt]);
+  }, [session, restoreId, restoreAttempt]);
 
   useEffect(() => {
-    if (!live) return;
+    if (!loadAppleKit) return;
     let active = true;
     prepareAppleMusic().then(() => {
       if (active) setAppleReady(true);
@@ -174,7 +173,7 @@ export default function MusicTransfer() {
       if (active) setAppleError(errorText(error, "Det gick inte att läsa in Apple Music."));
     });
     return () => { active = false; };
-  }, [live, appleAttempt]);
+  }, [loadAppleKit, appleAttempt]);
 
   useEffect(() => {
     if (!ready) return;
@@ -206,15 +205,14 @@ export default function MusicTransfer() {
   }, [transferEnded]);
 
   async function connect(provider: Provider) {
-    if (!session || connecting || previewBusy || copyBusy) return;
+    if (!session?.providers[provider].available || connecting || previewBusy || copyBusy) return;
     setConnectionError("");
     setConnecting(provider);
     const fallback = "Anslutningen misslyckades. Försök igen.";
-    if (!session.demo && provider === "spotify") {
-      // The OAuth route redirects the entire document to Spotify.
+    if (!session.demo && provider !== "apple") {
       const currentTransferId = progress?.previewId ?? restoreId;
-      if (currentTransferId) sessionStorage.setItem(spotifyReturnKey, currentTransferId);
-      window.location.assign(new URL(`/api/spotify/connect?direction=${direction}`, window.location.origin).href);
+      if (currentTransferId) sessionStorage.setItem(oauthReturnKey, currentTransferId);
+      window.location.assign(new URL(`/api/${provider}/connect?direction=${direction}`, window.location.origin).href);
       return;
     }
     try {
@@ -249,11 +247,10 @@ export default function MusicTransfer() {
     rememberTransfer();
   }
 
-  function switchDirection() {
-    const next = reverse ? defaultDirection : "apple-to-spotify";
+  function changeDirection(next: TransferDirection | undefined) {
+    if (!next || next === direction || busy) return;
     const url = new URL(window.location.href);
-    if (next === defaultDirection) url.searchParams.delete("direction");
-    else url.searchParams.set("direction", next);
+    url.searchParams.set("direction", next);
     window.history.replaceState(window.history.state, "", url);
     setDirection(next);
     setConnectionError("");
@@ -270,12 +267,9 @@ export default function MusicTransfer() {
     try {
       if (demoSession) {
         let current = demoSession;
-        if (!current.spotifyConnected) {
-          current = await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider: "spotify" }));
-          setSession(current);
-        }
-        if (!current.appleConnected) {
-          current = await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider: "apple" }));
+        for (const provider of [source, target]) {
+          if (current.providers[provider].connected) continue;
+          current = await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider }));
           setSession(current);
         }
         setPlaylistId(id);
@@ -388,14 +382,14 @@ export default function MusicTransfer() {
           <div className="hero-copy">
             <div aria-live="polite"><ProviderRoute direction={direction} /></div>
             <h1 id="page-title">Ta med din<br className="hero-break" /> <em>spellista.</em></h1>
-            <p>Kopiera mellan Spotify och Apple Music. Lyssna på föreslagna versioner innan du väljer.</p>
+            <p>Kopiera spellistor mellan Spotify, Apple Music, SoundCloud och YouTube Music. Lyssna på föreslagna versioner innan du väljer.</p>
             <div className="hero-actions">
               {progress ? (
                 <a className="button button-accent" href="#transfer">Visa överföringen <ArrowRight size={17} aria-hidden="true" /></a>
               ) : preview ? (
                 <a className="button button-accent" href="#review">Granska låtar <ArrowRight size={17} aria-hidden="true" /></a>
               ) : session?.demo ? (
-                <button className="button button-accent" type="button" disabled={busy || Boolean(restoreId)} onClick={() => void loadPreview(demoExample[direction], session)}>
+                <button className="button button-accent" type="button" disabled={busy || Boolean(restoreId)} onClick={() => void loadPreview(demoExamples[source], session)}>
                   {previewBusy ? <>Öppnar demon <LoaderCircle size={16} className="spin" aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Prova en spellista</>}
                 </button>
               ) : (
@@ -418,7 +412,7 @@ export default function MusicTransfer() {
                   <h2 id="services-title">Anslut dina tjänster</h2>
                   <p>{session?.demo ? "Anslut demokonton för att prova flödet." : "Välj varifrån och vart du vill kopiera."}</p>
                 </div>
-                <button type="button" className="button button-quiet direction-switch" disabled={busy} onClick={switchDirection}>
+                <button type="button" className="button button-quiet direction-switch" disabled={busy} onClick={() => changeDirection(getDirection(target, source))}>
                   <ArrowLeftRight size={16} aria-hidden="true" /> Byt riktning
                 </button>
               </div>
@@ -435,7 +429,7 @@ export default function MusicTransfer() {
                 </div>
               )}
               {connectionError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{connectionError}</p>}
-              {appleError && (
+              {includesApple && appleError && (
                 <div className="notice error-notice" role="alert">
                   <CircleAlert size={18} aria-hidden="true" />
                   <div>
@@ -448,19 +442,45 @@ export default function MusicTransfer() {
                 </div>
               )}
               <div className="service-list">
-                {orderedServices.map(({ provider, name }, index) => {
-                  const connected = provider === "spotify"
-                    ? session?.spotifyConnected && !needsSpotifyWrite
-                    : session?.appleConnected;
+                {([["source", source], ["target", target]] as const).map(([role, provider]) => {
+                  const isSource = role === "source";
+                  const name = providers[provider];
+                  const account = session?.providers[provider];
+                  const connected = account?.connected && (isSource || account.canWrite);
+                  const needsProviderWrite = !isSource && needsWrite;
                   const preparingApple = live && provider === "apple" && !appleReady;
-                  const disabled = !session || Boolean(connecting) || previewBusy || copyBusy || preparingApple;
+                  const disabled = !account?.available || busy || preparingApple;
                   return (
-                    <div className={`service-row service-${provider}`} key={provider}>
+                    <div className={`service-row service-${provider}`} key={role}>
                       <div className="service-main">
                         <ServiceIcon provider={provider} />
-                        <div className="service-name"><strong>{name}</strong><span>{index === 0 ? "Källa" : "Mål"}</span></div>
+                        <div className="service-selector">
+                          <label htmlFor={`service-${role}`}>{isSource ? "Källtjänst" : "Måltjänst"}</label>
+                          <div className="select-shell">
+                            <select
+                              className="select-control"
+                              id={`service-${role}`}
+                              value={provider}
+                              disabled={busy}
+                              onChange={(event) => {
+                                const next = event.target.value;
+                                if (!isProvider(next)) return;
+                                changeDirection(isSource ? getDirection(next, target) : getDirection(source, next));
+                              }}
+                            >
+                              {providerIds.map((option) => (
+                                <option key={option} value={option} disabled={option === (isSource ? target : source)}>
+                                  {providers[option]}{session?.providers[option].available === false ? " (ej konfigurerad)" : ""}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown size={14} className="select-chevron" aria-hidden="true" />
+                          </div>
+                        </div>
                       </div>
-                      {connected ? (
+                      {account?.available === false ? (
+                        <span className="service-unavailable">Ej konfigurerad</span>
+                      ) : connected ? (
                         <div className="service-state">
                           <span className="connection-badge"><Check size={14} aria-hidden="true" /> Ansluten</span>
                           {!session?.demo && (
@@ -480,8 +500,8 @@ export default function MusicTransfer() {
                           disabled={disabled}
                           onClick={() => void connect(provider)}
                         >
-                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Ansluter…</> : preparingApple && !appleError ? "Läser in…" : provider === "spotify" && needsSpotifyWrite
-                            ? "Ge Spotify skrivbehörighet" : `Anslut ${name}`}
+                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Ansluter…</> : preparingApple && !appleError ? "Läser in…" : needsProviderWrite
+                            ? `Ge ${name} skrivbehörighet` : `Anslut ${name}`}
                         </button>
                       )}
                     </div>
@@ -524,7 +544,7 @@ export default function MusicTransfer() {
                     }}
                   >
                     <option value="">
-                      {needsSpotifyWrite ? "Ge Spotify skrivbehörighet först" : !ready ? "Anslut båda tjänsterna först" : playlistError ? "Det gick inte att hämta spellistor" : !playlists ? "Hämtar spellistor…" : playlists.length === 0 ? "Inga spellistor att visa" : `Välj en ${sourceName}-spellista`}
+                      {needsWrite ? `Ge ${targetName} skrivbehörighet först` : !ready ? "Anslut båda tjänsterna först" : playlistError ? "Det gick inte att hämta spellistor" : !playlists ? "Hämtar spellistor…" : playlists.length === 0 ? "Inga spellistor att visa" : `Välj en ${sourceName}-spellista`}
                     </option>
                     {playlists?.map((playlist) => <option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}
                   </select>
@@ -568,7 +588,7 @@ export default function MusicTransfer() {
               direction={direction}
             />
             {restoreId && !progress && copyError && (
-              <button className="button button-outline" type="button" disabled={!accountsConnected} onClick={() => {
+              <button className="button button-outline" type="button" disabled={!session} onClick={() => {
                 setCopyError("");
                 setRestoreAttempt((attempt) => attempt + 1);
               }}>Hämta sparad status igen</button>

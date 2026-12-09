@@ -191,6 +191,8 @@ button:disabled { cursor: default; }
 
 .spotify-icon { background: #1ed760; color: #092314; }
 .apple-icon { background: linear-gradient(145deg, #ff879c, #ed4268); color: #260a19; }
+.soundcloud-icon { background: linear-gradient(145deg, #ffa663, #ff6a41); color: #351406; }
+.youtube-icon { background: linear-gradient(145deg, #ff8e90, #ed4e54); color: #360e14; }
 
 .spotify-mark { position: relative; display: block; width: 24px; height: 23px; }
 .spotify-mark i {
@@ -330,10 +332,14 @@ button:disabled { cursor: default; }
 }
 .service-spotify { background: linear-gradient(110deg, #1d2b2b, #211a2e 65%); }
 .service-apple { background: linear-gradient(110deg, #322035, #211a2e 68%); }
-.service-main { display: flex; min-width: 0; align-items: center; gap: 9px; }
-.service-name { display: grid; min-width: 0; }
-.service-name strong { color: #f8f2ff; font-size: 14px; font-weight: 850; }
-.service-name span { color: var(--muted); font-size: 12px; }
+.service-soundcloud { background: linear-gradient(110deg, #392831, #211a2e 68%); }
+.service-youtube { background: linear-gradient(110deg, #392331, #211a2e 68%); }
+.service-main { display: flex; min-width: 0; flex: 1 1 176px; align-items: center; gap: 9px; }
+.service-selector { min-width: 0; width: 100%; }
+.service-selector label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 11px; font-weight: 750; }
+.service-selector .select-control { min-height: 34px; padding: 5px 25px 5px 8px; }
+.service-selector .select-chevron { right: 7px; }
+.service-unavailable { color: var(--warning); font-size: 11px; font-weight: 750; }
 .service-row .button { min-height: 35px; padding: 6px 9px; font-size: 12px; }
 .service-state { display: grid; justify-items: end; gap: 3px; }
 .connection-badge {
@@ -580,6 +586,8 @@ button:disabled { cursor: default; }
 .candidate-selected { display: inline-flex; align-items: center; gap: 5px; min-height: 35px; color: var(--good); font-weight: 820; }
 .candidate-note { font-size: 12px; }
 .candidate-embed { display: block; width: 100%; height: 152px; border: 0; border-radius: 8px; }
+.candidate-embed-soundcloud { height: 166px; }
+.candidate-embed-youtube { height: auto; min-height: 200px; aspect-ratio: 16 / 9; }
 
 .audio-player { display: flex; min-width: 0; align-items: center; gap: 9px; }
 .audio-toggle {

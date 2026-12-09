@@ -93,13 +93,13 @@ export function startTransfer(items: TransferItem[], existing?: TransferJob): Tr
   };
 }
 
-export function nextTransferWrite(job: TransferJob, now = Date.now()): ActiveTransferWrite | undefined {
+export function nextTransferWrite(job: TransferJob, now = Date.now(), limitPerWrite = batchSize): ActiveTransferWrite | undefined {
   const { state, cursor } = job;
   if (state.status !== "pending" && state.status !== "paused") return;
   if (state.status === "paused" && state.retryAt && state.retryAt > now) return;
 
   // A zero-size write creates the destination. Subsequent writes use its saved ID.
-  const limit = cursor < job.singleTrackUntil ? 1 : batchSize;
+  const limit = cursor < job.singleTrackUntil ? 1 : limitPerWrite;
   const count = job.destination ? Math.min(limit, job.tracks.length - cursor) : 0;
   return { ...job, state: { status: "running", count, expiresAt: now + writeTimeoutMs } };
 }

@@ -1,11 +1,11 @@
-import { addApplePlaylistTracks, createApplePlaylist } from "@/lib/apple";
+import { providerAdapter } from "@/lib/catalog";
 import { assertSameOrigin } from "@/lib/config";
 import { demoTransferTarget } from "@/lib/demo";
+import { directions } from "@/lib/direction";
 import { AppError, errorResponse, jsonResponse, readJson } from "@/lib/errors";
-import { previewStore, type StoredPreview } from "@/lib/preview-store";
-import { spotifyTransferTarget } from "@/lib/spotify";
+import type { StoredPreview } from "@/lib/preview-store";
 import { nextTransferWrite, performTransferWrite, prepareTransfer, startTransfer, transferProgress } from "@/lib/transfer";
-import { assertDirectionAccess, browserSessionId, requireSession } from "@/lib/workflow-session";
+import { assertDirectionAccess, openStoredPreview } from "@/lib/workflow-session";
 
 function progressResponse({ data, transfer }: StoredPreview) {
   if (!transfer) throw new AppError("Kopieringen har inte startat.", 404);
@@ -16,8 +16,8 @@ export async function GET(request: Request) {
   try {
     const previewId = new URL(request.url).searchParams.get("previewId");
     if (!previewId) throw new AppError("Välj en kopiering.");
-    const { account } = await requireSession();
-    return progressResponse(previewStore().read(previewId, { browserId: await browserSessionId(), account }));
+    const { preview } = await openStoredPreview(previewId);
+    return progressResponse(preview);
   } catch (error) {
     return errorResponse(error);
   }
@@ -26,13 +26,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const session = await requireSession();
     const { previewId, selections } = await readJson(request);
     if (typeof previewId !== "string") throw new AppError("Förhandsgranska spellistan före kopiering.");
 
-    const owner = { browserId: await browserSessionId(), account: session.account };
-    const store = previewStore();
-    const preview = store.read(previewId, owner);
+    const { store, session, owner, preview } = await openStoredPreview(previewId);
     const { direction, playlist, rows } = preview.data;
     assertDirectionAccess(session, direction);
 
@@ -50,17 +47,13 @@ export async function POST(request: Request) {
     }
     if (!preview.transfer) return progressResponse(preview);
 
-    const next = nextTransferWrite(preview.transfer);
+    const targetProvider = directions[direction].target;
+    const next = nextTransferWrite(preview.transfer, Date.now(), targetProvider === "youtube" ? 1 : undefined);
     if (!next) return progressResponse(preview);
 
     const target = session.demo
       ? demoTransferTarget(playlist.id, direction)
-      : direction === "apple-to-spotify"
-        ? await spotifyTransferTarget()
-        : {
-          create: (name: string) => createApplePlaylist(session.apple.token, name),
-          append: (id: string, trackIds: string[]) => addApplePlaylistTracks(session.apple.token, id, trackIds),
-        };
+      : await providerAdapter(targetProvider, session).transfer();
     const claimed = store.save(preview, { transfer: next });
     if (!claimed) return progressResponse(store.read(previewId, owner));
 

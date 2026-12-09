@@ -7,6 +7,7 @@ export interface Track {
   album?: string;
   previewUrl?: string;
   providerUrl?: string;
+  embeddable?: boolean;
 }
 
 export type MatchStatus = "confident" | "uncertain" | "missing";

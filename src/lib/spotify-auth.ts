@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
-import { defaultDirection, parseDirection, type TransferDirection } from "@/lib/direction";
+import { defaultDirection, directions, parseDirection, type TransferDirection } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
 
 const spotifyAccounts = "https://accounts.spotify.com";
@@ -13,7 +13,7 @@ const readScopes = ["playlist-read-private", "playlist-read-collaborative"];
 const writeScope = "playlist-modify-private";
 
 function spotifyScopes(direction: TransferDirection): string[] {
-  return direction === "apple-to-spotify" ? [...readScopes, writeScope] : readScopes;
+  return directions[direction].target === "spotify" ? [...readScopes, writeScope] : readScopes;
 }
 
 function grantedScopes(scope?: string): string[] {

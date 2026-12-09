@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AppError } from "./errors";
+import { parseDirection, type TransferDirection } from "./direction";
 import type { TransferJob } from "./transfer";
 import type { PreviewResponse } from "./workflow-types";
 
@@ -20,6 +21,7 @@ export interface StoredPreview {
 const previewLifetimeMs = 30 * 60 * 1000;
 const transferLifetimeMs = 24 * 60 * 60 * 1000;
 const maxDraftPreviews = 250;
+const unavailable = () => new AppError("Förhandsgranskningen eller kopieringsstatusen är inte längre tillgänglig.", 409);
 
 export class PreviewStore {
   private readonly database: DatabaseSync;
@@ -64,14 +66,22 @@ export class PreviewStore {
       SELECT data, transfer, revision FROM previews
       WHERE id = ? AND browser_id = ? AND account = ? AND expires_at > ?
     `).get(id, browserId, account, Date.now());
-    if (!row) {
-      throw new AppError("Förhandsgranskningen eller kopieringsstatusen är inte längre tillgänglig.", 409);
-    }
+    if (!row) throw unavailable();
     return {
       data: JSON.parse(row.data as string) as PreviewResponse,
       transfer: row.transfer === null ? undefined : JSON.parse(row.transfer as string) as TransferJob,
       revision: Number(row.revision),
     };
+  }
+
+  readDirection(id: string, browserId: string | undefined): TransferDirection {
+    const row = browserId && this.database.prepare(`
+      SELECT json_extract(data, '$.direction') AS direction FROM previews
+      WHERE id = ? AND browser_id = ? AND expires_at > ?
+    `).get(id, browserId, Date.now());
+    const direction = parseDirection(row && row.direction);
+    if (!direction) throw unavailable();
+    return direction;
   }
 
   save(entry: StoredPreview, changes: { data?: PreviewResponse; transfer?: TransferJob }): StoredPreview | undefined {

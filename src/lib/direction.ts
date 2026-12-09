@@ -1,12 +1,46 @@
-export const directions = {
-  "spotify-to-apple": { source: "spotify", sourceName: "Spotify", targetName: "Apple Music" },
-  "apple-to-spotify": { source: "apple", sourceName: "Apple Music", targetName: "Spotify" },
+export const providers = {
+  spotify: "Spotify",
+  apple: "Apple Music",
+  soundcloud: "SoundCloud",
+  youtube: "YouTube Music",
 } as const;
 
-export type TransferDirection = keyof typeof directions;
+export type Provider = keyof typeof providers;
+export type TransferDirection = {
+  [Source in Provider]: `${Source}-to-${Exclude<Provider, Source>}`;
+}[Provider];
+export const providerIds = Object.keys(providers) as Provider[];
 
 export const defaultDirection: TransferDirection = "spotify-to-apple";
+export const demoExamples: Record<Provider, string> = {
+  spotify: "kvallsskiftet",
+  apple: "studiofavoriter",
+  soundcloud: "nattljus",
+  youtube: "sondermix",
+};
+
+interface ProviderPair {
+  source: Provider;
+  target: Provider;
+  sourceName: string;
+  targetName: string;
+}
+
+export function getDirection(source: Provider, target: Provider): TransferDirection | undefined {
+  if (source !== target) return `${source}-to-${target}` as TransferDirection;
+}
+
+export const directions = Object.fromEntries(providerIds.flatMap((source) =>
+  providerIds.flatMap((target) => {
+    const direction = getDirection(source, target);
+    return direction ? [[direction, { source, target, sourceName: providers[source], targetName: providers[target] }]] : [];
+  }),
+)) as Record<TransferDirection, ProviderPair>;
+
+export function isProvider(value: unknown): value is Provider {
+  return typeof value === "string" && Object.hasOwn(providers, value);
+}
 
 export function parseDirection(value: unknown): TransferDirection | undefined {
-  if (value === "spotify-to-apple" || value === "apple-to-spotify") return value;
+  if (typeof value === "string" && Object.hasOwn(directions, value)) return value as TransferDirection;
 }
