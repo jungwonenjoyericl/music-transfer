@@ -1,11 +1,12 @@
-import { providerAdapter } from "@/lib/catalog";
 import { assertSameOrigin } from "@/lib/config";
-import { demoTransferTarget } from "@/lib/demo";
+import { filterExistingSelections, getDestination, playlistTransferTarget } from "@/lib/destination";
 import { directions } from "@/lib/direction";
 import { AppError, errorResponse, jsonResponse, readJson } from "@/lib/errors";
+import { assertPreviewAccess } from "@/lib/preview-access";
 import type { StoredPreview } from "@/lib/preview-store";
+import { savedSongsTransferTarget, savedSongsWriteLimit } from "@/lib/saved-songs";
 import { nextTransferWrite, performTransferWrite, prepareTransfer, startTransfer, transferProgress } from "@/lib/transfer";
-import { assertDirectionAccess, openStoredPreview } from "@/lib/workflow-session";
+import { openStoredPreview } from "@/lib/workflow-session";
 
 function progressResponse({ data, transfer }: StoredPreview) {
   if (!transfer) throw new AppError("Kopieringen har inte startat.", 404);
@@ -30,13 +31,21 @@ export async function POST(request: Request) {
     if (typeof previewId !== "string") throw new AppError("Förhandsgranska spellistan före kopiering.");
 
     const { store, session, owner, preview } = await openStoredPreview(previewId);
-    const { direction, playlist, rows } = preview.data;
-    assertDirectionAccess(session, direction);
+    const { direction, playlist, rows, destination, savedSongsDestination } = preview.data;
+    assertPreviewAccess(session, preview.data);
 
     if (selections !== undefined) {
       const items = prepareTransfer(rows, selections);
-      const transfer = startTransfer(items, preview.transfer);
-      if (preview.transfer) return progressResponse(preview);
+      if (preview.transfer) {
+        startTransfer(items, preview.transfer);
+        return progressResponse(preview);
+      }
+      const existing = destination && await getDestination(direction, session, destination.id, owner.browserId);
+      const options = existing ? {
+        destination: existing.destination,
+        presentPositions: filterExistingSelections(rows, items, existing.tracks).presentPositions,
+      } : undefined;
+      const transfer = startTransfer(items, undefined, options);
       const confirmed = store.save(preview, { transfer });
       if (confirmed) return progressResponse(confirmed);
 
@@ -48,12 +57,13 @@ export async function POST(request: Request) {
     if (!preview.transfer) return progressResponse(preview);
 
     const targetProvider = directions[direction].target;
-    const next = nextTransferWrite(preview.transfer, Date.now(), targetProvider === "youtube" ? 1 : undefined);
+    const limit = savedSongsDestination ? savedSongsWriteLimit(direction, savedSongsDestination) : targetProvider === "youtube" ? 1 : undefined;
+    const next = nextTransferWrite(preview.transfer, Date.now(), limit);
     if (!next) return progressResponse(preview);
 
-    const target = session.demo
-      ? demoTransferTarget(playlist.id, direction)
-      : await providerAdapter(targetProvider, session).transfer();
+    const target = savedSongsDestination
+      ? await savedSongsTransferTarget(direction, session, savedSongsDestination)
+      : await playlistTransferTarget(direction, session, playlist.id, owner.browserId, Boolean(destination));
     const claimed = store.save(preview, { transfer: next });
     if (!claimed) return progressResponse(store.read(previewId, owner));
 

@@ -14,7 +14,7 @@ function redirectHome(provider: OAuthProvider, status?: OAuthStatus, direction =
   const url = new URL(intent === "artists" ? "/artists" : "/", appOrigin());
   if (status) url.searchParams.set(provider, status);
   if (direction !== defaultDirection || intent === "artists") url.searchParams.set("direction", direction);
-  if (intent === "artists") url.searchParams.set("intent", intent);
+  if (intent !== "playlists") url.searchParams.set("intent", intent);
   return NextResponse.redirect(url, { headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }
 

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
 import { directions, parseDirection, parseTransferIntent, type TransferDirection, type TransferIntent } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
+import { inSyncBackground, readSyncCookie, withSyncRotation, writeSyncCookie } from "@/lib/sync-credentials";
 
 const authorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth";
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -61,14 +62,14 @@ function cookieKey() {
 }
 
 async function getYouTubeSession(): Promise<YouTubeSession | null> {
-  const value = (await cookies()).get(sessionCookie)?.value;
+  const value = await readSyncCookie(sessionCookie);
   if (!value) return null;
   try {
     const [nonce, tag, body] = value.split(".").map((part) => Buffer.from(part, "base64url"));
     const decipher = createDecipheriv("aes-256-gcm", cookieKey(), nonce);
     decipher.setAuthTag(tag);
     const session = JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8")) as YouTubeSession;
-    return session.sessionExpiresAt > Date.now() ? session : null;
+    return inSyncBackground() || session.sessionExpiresAt > Date.now() ? session : null;
   } catch {
     return null;
   }
@@ -79,6 +80,7 @@ async function writeYouTubeSession(session: YouTubeSession) {
   const cipher = createCipheriv("aes-256-gcm", cookieKey(), nonce);
   const body = Buffer.concat([cipher.update(JSON.stringify(session)), cipher.final()]);
   const value = [nonce, cipher.getAuthTag(), body].map((part) => part.toString("base64url")).join(".");
+  if (writeSyncCookie(sessionCookie, value)) return;
   (await cookies()).set(sessionCookie, value, {
     ...cookieOptions("/"),
     expires: new Date(session.sessionExpiresAt),
@@ -86,6 +88,7 @@ async function writeYouTubeSession(session: YouTubeSession) {
 }
 
 export async function clearYouTubeSession(): Promise<void> {
+  if (writeSyncCookie(sessionCookie, "")) return;
   (await cookies()).set(sessionCookie, "", { ...cookieOptions("/"), maxAge: 0 });
 }
 
@@ -196,17 +199,22 @@ export async function saveYouTubeConnection(token: YouTubeTokenResponse & { refr
 }
 
 export async function refreshYouTubeSession(session: YouTubeSession): Promise<YouTubeSession> {
-  const token = await requestToken(new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: session.refreshToken,
-  }));
-  const updated = {
-    ...session,
-    accessToken: token.access_token,
-    refreshToken: token.refresh_token ?? session.refreshToken,
-    accessExpiresAt: Date.now() + token.expires_in * 1000,
-    canWrite: token.scope === undefined ? session.canWrite : tokenCanWrite(token.scope),
-  };
-  await writeYouTubeSession(updated);
-  return updated;
+  return withSyncRotation(sessionCookie, async () => {
+    const current = await getYouTubeSession();
+    if (!current) throw new AppError("Anslutningen har upphört. Anslut tjänsten igen.", 401);
+    if (current.accessToken !== session.accessToken) return current;
+    const token = await requestToken(new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: session.refreshToken,
+    }));
+    const updated = {
+      ...session,
+      accessToken: token.access_token,
+      refreshToken: token.refresh_token ?? session.refreshToken,
+      accessExpiresAt: Date.now() + token.expires_in * 1000,
+      canWrite: token.scope === undefined ? session.canWrite : tokenCanWrite(token.scope),
+    };
+    await writeYouTubeSession(updated);
+    return updated;
+  });
 }

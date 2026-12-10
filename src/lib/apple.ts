@@ -21,6 +21,7 @@ type AppleSong = {
     url?: string;
     playParams?: { catalogId?: string };
   };
+  relationships?: { library?: { data?: { id: string; type: string }[] } };
 };
 
 type AppleLibraryPlaylist = {
@@ -232,6 +233,34 @@ export async function addApplePlaylistTracks(token: string, playlistId: string, 
   });
 }
 
+export async function saveAppleLibraryTracks(token: string, storefront: string, trackIds: string[]): Promise<void> {
+  const ids = [...new Set(trackIds)];
+  if (!ids.length) return;
+  const invalidItemMessage = "Apple Music kunde inte lägga till den här låten i biblioteket.";
+  if (ids.some((id) => !/^\d+$/.test(id))) throw new WriteRejected(invalidItemMessage, 422);
+
+  const input = new URLSearchParams({ "ids[songs]": ids.join(",") });
+  const accepted = await appleRequest(`/me/library?${input}`, token, { invalidItemMessage });
+  if (accepted.status !== 202) throw new AppError("Apple Music bekräftade inte biblioteksbegäran.", 502);
+
+  // An accepted request can silently omit songs or take time to appear in the library.
+  const query = new URLSearchParams({ ids: ids.join(","), relate: "library" });
+  const path = `/catalog/${encodeURIComponent(storefront)}/songs?${query}`;
+  for (const delay of [0, 500, 1000]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const { data } = await appleJson<ApplePage<AppleSong>>(await appleRequest(path, token));
+      const saved = new Set((data ?? []).filter(({ relationships }) =>
+        relationships?.library?.data?.some(({ id, type }) => Boolean(id) && type === "library-songs"),
+      ).map(({ id }) => id));
+      if (ids.every((id) => saved.has(id))) return;
+    } catch (error) {
+      if (!(error instanceof AppError) || error.status !== 404) break;
+    }
+  }
+  throw new AppError("Apple Music tog emot begäran men låtarna kunde ännu inte bekräftas i biblioteket.", 502);
+}
+
 async function* libraryPages<T>(path: string, token: string) {
   const first = new URL(`${appleApi}${path}`);
   const visited = new Set<string>();
@@ -301,6 +330,12 @@ function librarySong(song: AppleSong | null): song is AppleSong {
   return song?.type === "library-songs" || song?.type === "songs";
 }
 
+export async function getAppleLibraryTracks(token: string, storefront: string): Promise<SourceTrack[]> {
+  const entries: (AppleSong | null)[] = [];
+  for await (const page of libraryPages<AppleSong | null>("/me/library/songs", token)) entries.push(...page);
+  return toSourceTracks(entries, storefront);
+}
+
 export async function readApplePlaylist(playlistId: string, token: string, storefront: string) {
   if (!/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(playlistId)) {
     throw new AppError("Apple Music-spellistans ID är ogiltigt.");
@@ -312,13 +347,16 @@ export async function readApplePlaylist(playlistId: string, token: string, store
 
   const entries: (AppleSong | null)[] = [];
   for await (const page of libraryPages<AppleSong | null>(`${path}/tracks`, token)) entries.push(...page);
+  return { playlist, tracks: await toSourceTracks(entries, storefront) };
+}
 
+async function toSourceTracks(entries: (AppleSong | null)[], storefront: string): Promise<SourceTrack[]> {
   const isrcs = await catalogIsrcs(storefront, entries.filter(librarySong));
-  const tracks = entries.map<SourceTrack>((song, position) => {
+  return entries.map<SourceTrack>((song, position) => {
     const recognizedSong = librarySong(song) ? song : undefined;
     const id = recognizedSong && songCatalogId(recognizedSong);
     const track = recognizedSong && toTrack(recognizedSong);
-    if (track) return { track: { ...track, isrc: track.isrc ?? (id ? isrcs.get(id) : undefined) } };
+    if (track) return { track: { ...track, catalogId: id, isrc: track.isrc ?? (id ? isrcs.get(id) : undefined) } };
     return {
       track: {
         id: song?.id ?? `apple-unavailable-${position}`,
@@ -329,6 +367,4 @@ export async function readApplePlaylist(playlistId: string, token: string, store
       unavailable: true,
     };
   });
-
-  return { playlist, tracks };
 }

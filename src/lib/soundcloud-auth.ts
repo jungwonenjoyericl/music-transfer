@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
 import { parseDirection, parseTransferIntent, type TransferDirection, type TransferIntent } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
+import { inSyncBackground, readSyncCookie, withSyncRotation, writeSyncCookie } from "@/lib/sync-credentials";
 
 const accountsOrigin = "https://secure.soundcloud.com";
 const callbackPath = "/api/soundcloud/callback";
@@ -46,14 +47,14 @@ function cookieKey() {
 }
 
 async function getSoundCloudSession(): Promise<SoundCloudSession | null> {
-  const value = (await cookies()).get(sessionCookie)?.value;
+  const value = await readSyncCookie(sessionCookie);
   if (!value) return null;
   try {
     const [nonce, tag, body] = value.split(".").map((part) => Buffer.from(part, "base64url"));
     const decipher = createDecipheriv("aes-256-gcm", cookieKey(), nonce);
     decipher.setAuthTag(tag);
     const session = JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8")) as SoundCloudSession;
-    return session.sessionExpiresAt > Date.now() ? session : null;
+    return inSyncBackground() || session.sessionExpiresAt > Date.now() ? session : null;
   } catch {
     return null;
   }
@@ -64,6 +65,7 @@ async function writeSoundCloudSession(session: SoundCloudSession) {
   const cipher = createCipheriv("aes-256-gcm", cookieKey(), nonce);
   const body = Buffer.concat([cipher.update(JSON.stringify(session)), cipher.final()]);
   const value = [nonce, cipher.getAuthTag(), body].map((part) => part.toString("base64url")).join(".");
+  if (writeSyncCookie(sessionCookie, value)) return;
   (await cookies()).set(sessionCookie, value, {
     ...cookieOptions("/"),
     expires: new Date(session.sessionExpiresAt),
@@ -71,6 +73,7 @@ async function writeSoundCloudSession(session: SoundCloudSession) {
 }
 
 export async function clearSoundCloudSession() {
+  if (writeSyncCookie(sessionCookie, "")) return;
   (await cookies()).set(sessionCookie, "", { ...cookieOptions("/"), maxAge: 0 });
 }
 
@@ -176,29 +179,34 @@ export async function saveSoundCloudConnection(token: SoundCloudToken, userId: s
 const refreshes = new Map<string, Promise<SoundCloudToken>>();
 
 export async function refreshSoundCloudSession(session: SoundCloudSession) {
-  const key = createHash("sha256").update(session.refreshToken).digest("hex");
-  let pending = refreshes.get(key);
-  if (!pending) {
-    pending = requestSoundCloudToken({ grant_type: "refresh_token", refresh_token: session.refreshToken });
-    refreshes.set(key, pending);
-    // Keep a successful rotation briefly while concurrent HTTP responses update the cookie.
-    void pending.then(() => {
-      setTimeout(() => refreshes.delete(key), 10_000).unref();
-    }, () => refreshes.delete(key));
-  }
+  return withSyncRotation(sessionCookie, async () => {
+    const current = await getSoundCloudSession();
+    if (!current) throw new AppError("Anslutningen har upphört. Anslut tjänsten igen.", 401);
+    if (current.accessToken !== session.accessToken) return current;
+    const key = createHash("sha256").update(session.refreshToken).digest("hex");
+    let pending = refreshes.get(key);
+    if (!pending) {
+      pending = requestSoundCloudToken({ grant_type: "refresh_token", refresh_token: session.refreshToken });
+      refreshes.set(key, pending);
+      // Keep a successful rotation briefly while concurrent HTTP responses update the cookie.
+      void pending.then(() => {
+        setTimeout(() => refreshes.delete(key), 10_000).unref();
+      }, () => refreshes.delete(key));
+    }
 
-  try {
-    const token = await pending;
-    const updated = {
-      ...session,
-      accessToken: token.access_token,
-      refreshToken: token.refresh_token,
-      accessExpiresAt: Date.now() + token.expires_in * 1000,
-    };
-    await writeSoundCloudSession(updated);
-    return updated;
-  } catch (error) {
-    if (error instanceof AppError && error.status === 401) await clearSoundCloudSession();
-    throw error;
-  }
+    try {
+      const token = await pending;
+      const updated = {
+        ...session,
+        accessToken: token.access_token,
+        refreshToken: token.refresh_token,
+        accessExpiresAt: Date.now() + token.expires_in * 1000,
+      };
+      await writeSoundCloudSession(updated);
+      return updated;
+    } catch (error) {
+      if (error instanceof AppError && error.status === 401) await clearSoundCloudSession();
+      throw error;
+    }
+  });
 }

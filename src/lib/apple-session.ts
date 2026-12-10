@@ -1,13 +1,12 @@
 import { cookies } from "next/headers";
 import { secureCookies } from "@/lib/config";
+import { readSyncCookie } from "@/lib/sync-credentials";
 
 const tokenCookie = "musictransfer-apple-token";
 const storefrontCookie = "musictransfer-apple-storefront";
 
 export async function getAppleConnection(): Promise<{ token: string; storefront: string } | null> {
-  const jar = await cookies();
-  const token = jar.get(tokenCookie)?.value;
-  const storefront = jar.get(storefrontCookie)?.value;
+  const [token, storefront] = await Promise.all([readSyncCookie(tokenCookie), readSyncCookie(storefrontCookie)]);
   if (!token || !storefront || !/^[a-z]{2}$/.test(storefront)) return null;
   return { token, storefront };
 }

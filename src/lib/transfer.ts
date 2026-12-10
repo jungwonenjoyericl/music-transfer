@@ -8,7 +8,7 @@ interface DestinationPlaylist {
 
 export interface TransferTarget {
   create(name: string): Promise<DestinationPlaylist>;
-  append(playlistId: string, trackIds: string[]): Promise<void>;
+  append(playlistId: string, trackIds: string[]): Promise<void | { alreadyPresent: number }>;
 }
 
 // Only use this for a response that establishes that the write was rejected.
@@ -40,6 +40,10 @@ export interface TransferJob {
   singleTrackUntil: number;
   failures: { position: number; message: string }[];
   destination?: DestinationPlaylist;
+  alreadyPresent?: number;
+  initiallyPresentPositions?: number[];
+  requestedTracks?: SelectedTrack[];
+  retryPreviewId?: string;
   state: TransferState;
 }
 
@@ -73,23 +77,30 @@ export function prepareTransfer(rows: PreviewRow[], selections: unknown): Transf
   });
 }
 
-export function startTransfer(items: TransferItem[], existing?: TransferJob): TransferJob {
-  const tracks = items.filter((item): item is SelectedTrack => item.trackId !== null);
+export function startTransfer(
+  items: TransferItem[],
+  existing?: TransferJob,
+  options?: { destination: DestinationPlaylist; presentPositions: number[] },
+): TransferJob {
+  const requested = items.filter((item): item is SelectedTrack => item.trackId !== null);
   if (existing) {
-    if (JSON.stringify(tracks) !== JSON.stringify(existing.tracks)) {
+    if (JSON.stringify(requested) !== JSON.stringify(existing.requestedTracks ?? existing.tracks)) {
       throw new AppError("En kopiering har redan startats med andra låtval.", 409);
     }
     return existing;
   }
 
-  if (tracks.length === 0) throw new AppError("Välj minst en låt att kopiera.");
+  const present = new Set(options?.presentPositions);
+  const tracks = options ? requested.filter(({ position }) => !present.has(position)) : requested;
+  if (tracks.length === 0 && present.size === 0) throw new AppError("Välj minst en låt att kopiera.");
   return {
     tracks,
-    skipped: items.length - tracks.length,
+    skipped: items.length - requested.length,
     cursor: 0,
     singleTrackUntil: 0,
     failures: [],
-    state: { status: "pending" },
+    ...(options && { destination: options.destination, alreadyPresent: present.size, initiallyPresentPositions: options.presentPositions, requestedTracks: requested }),
+    state: { status: tracks.length ? "pending" : "completed" },
   };
 }
 
@@ -120,8 +131,10 @@ export async function performTransferWrite(
     if (!destination) {
       return { ...job, destination: await target.create(name), state: { status: "pending" } };
     }
-    await target.append(destination.id, tracks.slice(cursor, cursor + count).map(({ trackId }) => trackId));
-    return advance(job, count);
+    const outcome = await target.append(destination.id, tracks.slice(cursor, cursor + count).map(({ trackId }) => trackId));
+    return advance(outcome?.alreadyPresent ? {
+      ...job, alreadyPresent: (job.alreadyPresent ?? 0) + outcome.alreadyPresent,
+    } : job, count);
   } catch (error) {
     if (error instanceof WriteRejected) {
       if (error.status === 422 && destination) {
@@ -152,21 +165,36 @@ export function transferProgress(preview: PreviewResponse, job: TransferJob, now
     ? { status: "interrupted" as const, message: unconfirmedMessage, unconfirmed: state.count }
     : state;
   const unconfirmed = current.status === "interrupted" ? current.unconfirmed : 0;
+  const canRetry = current.status === "completed" && retryRows(preview, job).length > 0;
   return {
     previewId: preview.previewId,
     direction: preview.direction,
+    ...(preview.targetOnly && { targetOnly: true as const }),
     state: current.status,
     message: "message" in current ? current.message : undefined,
     retryAt: current.status === "paused" ? current.retryAt : undefined,
     result: {
       name: preview.playlist.name,
-      copied: job.cursor - job.failures.length,
+      copied: job.cursor - job.failures.length - (job.alreadyPresent ?? 0) + (job.initiallyPresentPositions?.length ?? 0),
       skipped: job.skipped,
       failed: job.failures.length,
       remaining: job.tracks.length - job.cursor - unconfirmed,
       unconfirmed,
       failures: job.failures.map((failure) => ({ ...failure, title: preview.rows[failure.position]?.track.title })),
       url: job.destination?.url,
+      ...(job.alreadyPresent ? { alreadyPresent: job.alreadyPresent } : {}),
+      ...(canRetry ? { canRetry } : {}),
+      ...(preview.destination && { destinationName: preview.destination.name }),
+      ...(preview.savedSongsDestination === "library" && { library: true }),
     },
   };
+}
+
+export function retryRows(preview: PreviewResponse, job: TransferJob): PreviewRow[] {
+  const confirmed = new Set(job.tracks.map(({ position }) => position));
+  const failed = new Set(job.failures.map(({ position }) => position));
+  const existing = new Set(job.initiallyPresentPositions);
+  return preview.rows.filter((row) => row.status !== "unavailable" && !existing.has(row.position)
+    && (!confirmed.has(row.position) || failed.has(row.position)))
+    .map((row, position) => ({ ...row, position, selectedId: null }));
 }

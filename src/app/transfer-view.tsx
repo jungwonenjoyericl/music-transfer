@@ -5,6 +5,7 @@ import {
   ChevronDown,
   CircleAlert,
   Disc3,
+  Download,
   Headphones,
   LoaderCircle,
   Search,
@@ -16,6 +17,7 @@ import type { Track } from "@/lib/types";
 import type { PreviewResponse, TransferProgress } from "@/lib/workflow-types";
 import { CandidatePreview, candidateDetails, durationLabel, type PreviewPlayback } from "./candidate-preview";
 import { PlaylistCover, ProviderRoute } from "./workflow-ui";
+import { errorText, postJson, requestJson } from "./workflow-http";
 
 type PreviewRow = PreviewResponse["rows"][number];
 
@@ -178,14 +180,18 @@ export function PreviewTracks({
   onSelect,
   onSearch,
   onChooseMatch,
+  initialFilter = "all",
+  embedded = false,
 }: {
   preview: PreviewResponse;
   locked: boolean;
   onSelect: (position: number, trackId: string | null) => void;
   onSearch: (position: number, query: string, signal: AbortSignal) => Promise<Track[]>;
   onChooseMatch: (position: number, candidate: Track) => void;
+  initialFilter?: "all" | "issues" | "selected";
+  embedded?: boolean;
 }) {
-  const [filter, setFilter] = useState<"all" | "issues" | "selected">("all");
+  const [filter, setFilter] = useState(initialFilter);
   const [searchPosition, setSearchPosition] = useState<number>();
   const [activeEmbed, setActiveEmbed] = useState<string>();
   const activeAudio = useRef<HTMLAudioElement>(null);
@@ -217,7 +223,7 @@ export function PreviewTracks({
   };
 
   return (
-    <section className="panel preview-panel" id="review" aria-labelledby="preview-title">
+    <section className="panel preview-panel" id={embedded ? undefined : "review"} aria-labelledby="preview-title">
       <div className="section-heading">
         <span className="section-icon" aria-hidden="true"><Headphones size={20} /></span>
         <div>
@@ -227,7 +233,8 @@ export function PreviewTracks({
       </div>
       <div className="review-playlist">
         <PlaylistCover playlist={preview.playlist} />
-        <div><strong>{preview.playlist.name}</strong><span>{preview.rows.length} låtar · {directions[preview.direction].sourceName}</span></div>
+        <div><strong>{preview.playlist.name}</strong><span>{preview.rows.length} låtar · {preview.targetOnly ? "CSV-import" : directions[preview.direction].sourceName}</span></div>
+        {preview.rows.length > 0 && <CsvResultLink id={preview.previewId} label="Exportera CSV" />}
       </div>
       {preview.rows.length > 0 && (
         <div className="review-controls">
@@ -258,8 +265,8 @@ export function PreviewTracks({
                   <strong>{row.track.title}</strong>
                   <span>{[row.track.artist, duration].filter(Boolean).join(" · ")}</span>
                 </div>
-                <span className={`match-badge match-${reviewVersion && chosen ? "chosen" : row.status}`}>
-                  <i aria-hidden="true" />{reviewVersion && chosen ? "Version vald" : matchLabels[row.status]}
+                <span className={`match-badge match-${row.alreadyPresent || (reviewVersion && chosen) ? "chosen" : row.status}`}>
+                  <i aria-hidden="true" />{row.alreadyPresent ? "Finns redan" : reviewVersion && chosen ? "Version vald" : matchLabels[row.status]}
                 </span>
                 <div className="track-actions">
                   {!reviewVersion && row.candidates.length > 0 ? (
@@ -341,6 +348,13 @@ export function PreviewTracks({
   );
 }
 
+function CsvResultLink({ id, label, unresolved }: { id: string; label: string; unresolved?: boolean }) {
+  const params = new URLSearchParams({ previewId: id, ...(unresolved && { scope: "unresolved" }) });
+  return <a className="button button-quiet csv-result-link" href={`/api/transfer/export?${params}`} download>
+    <Download size={15} aria-hidden="true" /> {label}
+  </a>;
+}
+
 function ProgressSummary({
   progress,
   busy,
@@ -349,6 +363,7 @@ function ProgressSummary({
   copy,
   demo,
   targetName,
+  onRetry,
 }: {
   progress: TransferProgress;
   busy: boolean;
@@ -357,7 +372,10 @@ function ProgressSummary({
   copy: () => void;
   demo: boolean;
   targetName: string;
+  onRetry?: (preview: PreviewResponse) => void;
 }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
   const { state, result, message, retryAt } = progress;
   const complete = state === "completed";
   const interrupted = state === "interrupted";
@@ -371,6 +389,21 @@ function ProgressSummary({
       : result.copied > 0 ? "Kopieringen blev delvis klar" : "Kopieringen misslyckades";
   }
 
+  async function retry() {
+    if (!onRetry || retrying) return;
+    const fallback = "Det gick inte att öppna låtarna för ett nytt försök.";
+    setRetryError("");
+    setRetrying(true);
+    try {
+      const replacement = await requestJson<PreviewResponse>("/api/transfer/retry", fallback, postJson({ previewId: progress.previewId }));
+      onRetry(replacement);
+    } catch (issue) {
+      setRetryError(errorText(issue, fallback));
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   return (
     <section className={`panel summary-panel${finished && !warning ? " completed-panel" : ""}`} aria-labelledby="result-title">
       <div role="status">
@@ -381,12 +414,14 @@ function ProgressSummary({
         )}
         <h2 id="result-title" tabIndex={-1}>{title}</h2>
         <p className="summary-playlist">{result.name}</p>
-        <ProviderRoute direction={progress.direction} />
+        {result.destinationName && <p className="summary-caption">Målspellista · {result.destinationName}</p>}
+        <ProviderRoute direction={progress.direction} targetOnly={progress.targetOnly} />
         {!finished && selected > 0 && (
           <progress className="transfer-meter" aria-label="Bearbetade låtar" value={result.copied + result.failed} max={selected} />
         )}
         <dl className="summary-stats">
-          <div><dt>Kopierade</dt><dd>{result.copied}</dd></div>
+          <div><dt>{result.library ? "Sparade" : "Kopierade"}</dt><dd>{result.copied}</dd></div>
+          {Boolean(result.alreadyPresent) && <div><dt>Fanns redan</dt><dd>{result.alreadyPresent}</dd></div>}
           <div><dt>Överhoppade</dt><dd>{result.skipped}</dd></div>
           <div><dt>Misslyckade</dt><dd>{result.failed}</dd></div>
           {result.unconfirmed > 0 && <div><dt>Obekräftade</dt><dd>{result.unconfirmed}</dd></div>}
@@ -397,6 +432,7 @@ function ProgressSummary({
         {demo && finished && <p className="summary-caption">Demokopieringen använde exempeldata och skrev inget till ett konto.</p>}
       </div>
       {error && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{error}</p>}
+      {retryError && <p className="notice error-notice" role="alert">{retryError}</p>}
       {result.failures.length > 0 && (
         <details className="failure-list">
           <summary>Visa vad som gick fel</summary>
@@ -420,6 +456,15 @@ function ProgressSummary({
           {busy ? "Kopierar…" : state === "running" ? "Kontrollera status" : "Fortsätt kopiera"}
         </button>
       )}
+      {onRetry && result.canRetry && (
+        <button type="button" className="button button-outline result-link" disabled={blocked || retrying} onClick={() => void retry()}>
+          {retrying ? "Hämtar låtar…" : "Granska och försök igen"}
+        </button>
+      )}
+      {finished && <CsvResultLink id={progress.previewId} label="Exportera alla låtar" />}
+      {finished && (result.skipped > 0 || result.failed > 0 || result.unconfirmed > 0 || result.remaining > 0) && (
+        <CsvResultLink id={progress.previewId} label="Exportera olösta låtar" unresolved />
+      )}
       {finished && <a className="button button-quiet result-link" href="#playlist">Välj en annan spellista</a>}
     </section>
   );
@@ -435,6 +480,7 @@ export function TransferSummary({
   demo,
   targetName,
   direction,
+  onRetry,
 }: {
   preview?: PreviewResponse;
   progress?: TransferProgress;
@@ -445,11 +491,14 @@ export function TransferSummary({
   demo: boolean;
   targetName: string;
   direction: TransferDirection;
+  onRetry?: (preview: PreviewResponse) => void;
 }) {
-  if (progress) return <ProgressSummary {...{ progress, busy, blocked, error, copy, demo, targetName }} />;
+  if (progress) return <ProgressSummary key={progress.previewId} {...{ progress, busy, blocked, error, copy, demo, targetName, onRetry }} />;
 
   const selected = preview?.rows.filter((row) => row.selectedId !== null).length ?? 0;
   const skipped = (preview?.rows.length ?? 0) - selected;
+  const existing = preview?.rows.filter((row) => row.selectedId && row.alreadyPresent).length ?? 0;
+  const library = preview?.savedSongsDestination === "library";
 
   return (
     <section className="panel summary-panel" aria-labelledby="summary-title">
@@ -457,15 +506,17 @@ export function TransferSummary({
         <span className="section-icon" aria-hidden="true"><Send size={19} /></span>
         <h2 id="summary-title">Överföring</h2>
       </div>
-      <ProviderRoute direction={direction} />
+      <ProviderRoute direction={direction} targetOnly={preview?.targetOnly} />
       {preview ? (
         <>
           <div className="summary-selected"><PlaylistCover playlist={preview.playlist} /><strong>{preview.playlist.name}</strong></div>
+          {preview.destination && <p className="summary-caption">Målspellista · {preview.destination.name}</p>}
           {preview.rows.length > 0 && (
             <meter className="transfer-meter" aria-label="Valda låtar" value={selected} max={preview.rows.length} />
           )}
           <dl className="summary-stats" aria-live="polite">
-            <div><dt>Att kopiera</dt><dd>{selected}</dd></div>
+            <div><dt>{library ? "Att spara" : "Att kopiera"}</dt><dd>{selected - existing}</dd></div>
+            {existing > 0 && <div><dt>Finns redan</dt><dd>{existing}</dd></div>}
             <div><dt>Hoppas över</dt><dd>{skipped}</dd></div>
           </dl>
         </>
@@ -477,12 +528,15 @@ export function TransferSummary({
       )}
       {error && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{error}</p>}
       <button className="button button-accent copy-button" type="button" disabled={selected === 0 || blocked || busy} onClick={copy}>
-        {busy ? <>Kopierar… <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Kopiera till {targetName} <ArrowUpRight size={17} aria-hidden="true" /></>}
+        {busy ? <>Kopierar… <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>
+          {library ? `Spara i ${targetName}` : preview?.destination ? "Bekräfta uppdatering" : `Kopiera till ${targetName}`}
+          <ArrowUpRight size={17} aria-hidden="true" />
+        </>}
       </button>
       {preview && selected === 0 && preview.rows.length > 0 && (
         <p className="summary-caption">Välj minst en låt för att kopiera.</p>
       )}
-      {selected > 0 && !demo && <p className="summary-caption">Skapar en ny spellista i {targetName}.</p>}
+      {selected > 0 && !demo && !preview?.destination && !library && <p className="summary-caption">Skapar en ny spellista i {targetName}.</p>}
     </section>
   );
 }

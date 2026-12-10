@@ -2,7 +2,8 @@ import { catalogLookup } from "@/lib/catalog";
 import { assertSameOrigin } from "@/lib/config";
 import { AppError, errorResponse, jsonResponse, readJson } from "@/lib/errors";
 import type { StoredPreview } from "@/lib/preview-store";
-import { assertDirectionAccess, openStoredPreview } from "@/lib/workflow-session";
+import { assertPreviewAccess } from "@/lib/preview-access";
+import { openStoredPreview } from "@/lib/workflow-session";
 
 export async function POST(request: Request) {
   try {
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
     }
 
     searchableRow(initial);
-    assertDirectionAccess(session, initial.data.direction);
+    assertPreviewAccess(session, initial.data);
     const target = await catalogLookup(initial.data.direction, session);
     const matches = await target.search(term);
     if (matches.length === 0) return jsonResponse({ matches });

@@ -13,10 +13,10 @@ export const providerIds = Object.keys(providers) as Provider[];
 
 export const defaultDirection: TransferDirection = "spotify-to-apple";
 export const defaultArtistDirection: TransferDirection = "spotify-to-soundcloud";
-export type TransferIntent = "playlists" | "artists";
+export type TransferIntent = "playlists" | "artists" | "saved-songs";
 
 export function parseTransferIntent(value: unknown): TransferIntent {
-  return value === "artists" ? "artists" : "playlists";
+  return value === "artists" || value === "saved-songs" ? value : "playlists";
 }
 
 export const artistCapabilities: Record<Provider, { source: boolean; target: boolean }> = {

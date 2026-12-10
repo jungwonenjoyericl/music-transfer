@@ -4,6 +4,7 @@ export interface Track {
   artist: string;
   durationMs: number | null;
   isrc?: string;
+  catalogId?: string;
   album?: string;
   previewUrl?: string;
   providerUrl?: string;

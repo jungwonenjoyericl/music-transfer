@@ -1,0 +1,120 @@
+.page {
+  max-width: 860px;
+  padding-block: 35px 52px;
+}
+
+.heading,
+.cardHeader,
+.cardFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.heading {
+  margin-bottom: 20px;
+}
+
+.heading > div {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.heading h1 {
+  margin-bottom: 6px;
+  font: 760 clamp(32px, 5vw, 52px) / 1.08 var(--display);
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+
+.heading p,
+.empty p,
+.destination,
+.cardFooter small {
+  color: var(--muted);
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: grid;
+  gap: 12px;
+}
+
+.cardHeader h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card :global(.provider-route) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.destination {
+  overflow-wrap: anywhere;
+}
+
+.destination strong {
+  color: var(--ink);
+}
+
+.status {
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 780;
+}
+
+.status[data-state="good"] {
+  color: var(--good);
+}
+
+.tallies,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tallies > div {
+  display: flex;
+  gap: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.tallies dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 780;
+}
+
+.cardFooter {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.actions a {
+  min-height: 36px;
+}
+
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+@media (max-width: 540px) {
+  .page { padding-block-start: 24px; }
+  .card { padding: 14px; }
+}

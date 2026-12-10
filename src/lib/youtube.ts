@@ -189,7 +189,7 @@ async function youtubeClient() {
 type YouTubeClient = Awaited<ReturnType<typeof youtubeClient>>;
 
 async function* pages<T>(
-  client: YouTubeClient, resource: "playlists" | "playlistItems" | "subscriptions", params: Record<string, string>,
+  client: YouTubeClient, resource: "playlists" | "playlistItems" | "subscriptions" | "videos", params: Record<string, string>,
 ) {
   let pageToken: string | undefined;
   const seen = new Set<string>();
@@ -334,6 +334,18 @@ function toTrack(video: Video): Track | undefined {
     providerUrl: `https://music.youtube.com/watch?v=${video.id}`,
     embeddable: status?.embeddable,
   };
+}
+
+export async function getYouTubeLikedMusic(): Promise<SourceTrack[]> {
+  const client = await youtubeClient();
+  const tracks: SourceTrack[] = [];
+  for await (const page of pages<Video>(client, "videos", { part: "snippet,contentDetails,status", myRating: "like" })) {
+    for (const video of page) {
+      const track = toTrack(video);
+      if (track) tracks.push({ track });
+    }
+  }
+  return tracks;
 }
 
 async function videosById(client: YouTubeClient, ids: string[]): Promise<Map<string, Track>> {

@@ -1,10 +1,10 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, AudioLines, Check, CirclePlay, Cloud, Disc3, Headphones, Link2, ListMusic, Music, Send, UsersRound } from "lucide-react";
+import { ArrowRight, AudioLines, Check, CirclePlay, Cloud, Disc3, Headphones, History, Link2, ListMusic, Music, RefreshCw, Send, UsersRound } from "lucide-react";
 import { directions, type Provider, type TransferDirection } from "@/lib/direction";
 import type { SourcePlaylist } from "@/lib/workflow-types";
 
-export function WorkflowHeader({ active, demo }: { active: "playlists" | "artists"; demo?: boolean }) {
+export function WorkflowHeader({ active, demo }: { active: "playlists" | "artists" | "history" | "sync"; demo?: boolean }) {
   return (
     <header className="topbar">
       <div className="shell topbar-inner">
@@ -15,6 +15,8 @@ export function WorkflowHeader({ active, demo }: { active: "playlists" | "artist
         <nav className="workflow-tabs" aria-label="Typ av överföring">
           <Link href="/" aria-current={active === "playlists" ? "page" : undefined}><ListMusic size={15} aria-hidden="true" /> Spellistor</Link>
           <Link href="/artists" aria-current={active === "artists" ? "page" : undefined}><UsersRound size={15} aria-hidden="true" /> Följda artister</Link>
+          <Link href="/history" aria-current={active === "history" ? "page" : undefined}><History size={15} aria-hidden="true" /> Historik</Link>
+          <Link href="/sync" aria-current={active === "sync" ? "page" : undefined}><RefreshCw size={15} aria-hidden="true" /> Synk</Link>
         </nav>
         {demo && <div className="demo-badge"><i aria-hidden="true" /> Demoläge</div>}
       </div>
@@ -39,11 +41,11 @@ export function ServiceIcon({ provider }: { provider: Provider }) {
   );
 }
 
-export function ProviderRoute({ direction }: { direction: TransferDirection }) {
+export function ProviderRoute({ direction, targetOnly }: { direction: TransferDirection; targetOnly?: boolean }) {
   const { source, target, sourceName, targetName } = directions[direction];
   return (
-    <div className="provider-route" role="group" aria-label={`Från ${sourceName} till ${targetName}`}>
-      <span><ServiceIcon provider={source} /> {sourceName}</span>
+    <div className="provider-route" role="group" aria-label={`Från ${targetOnly ? "CSV-fil" : sourceName} till ${targetName}`}>
+      <span>{targetOnly ? "CSV-fil" : <><ServiceIcon provider={source} /> {sourceName}</>}</span>
       <ArrowRight size={16} aria-hidden="true" />
       <span><ServiceIcon provider={target} /> {targetName}</span>
     </div>

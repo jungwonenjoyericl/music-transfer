@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -62,8 +63,9 @@ async function demoServer(context) {
 
   return {
     origin,
-    async restart() {
+    async restart(prepare) {
       await stopServer();
+      if (prepare) prepare(database);
       stopServer = await startServer(port, database);
     },
   };
@@ -88,7 +90,9 @@ function demoClient(origin) {
       const separator = pair.indexOf("=");
       cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
     }
-    const value = await response.json();
+    const value = response.headers.get("Content-Type")?.startsWith("text/csv")
+      ? await response.text()
+      : await response.json();
     assert.equal(response.status, expectedStatus, `${path}: ${JSON.stringify(value)}`);
     return value;
   };
@@ -114,6 +118,36 @@ async function finish(request, progress) {
   assert.equal(progress.state, "completed");
   return progress.result;
 }
+
+test("transfer history lists started jobs for the original browser and survives a restart", { timeout: 45_000 }, async (context) => {
+  const { origin, restart } = await demoServer(context);
+  const request = demoClient(origin);
+  const otherBrowser = demoClient(origin);
+  await Promise.all([connect(request), connect(otherBrowser)]);
+
+  const emptyHistory = { demo: true, transfers: [] };
+  assert.deepEqual(await request("/api/history"), emptyHistory);
+  const page = await fetch(origin + "/history", { signal: AbortSignal.timeout(5000) });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Kopieringshistorik/);
+  const preview = await request("/api/preview", { playlistId: "kvallsskiftet", direction: "spotify-to-apple" });
+  assert.deepEqual(await request("/api/history"), emptyHistory);
+
+  const selections = preview.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+  const started = await request("/api/transfer", { previewId: preview.previewId, selections });
+  const pending = await request("/api/history");
+  assert.equal(pending.transfers.length, 1);
+  assert.deepEqual(pending.transfers[0].progress, started);
+  assert.ok(pending.transfers[0].expiresAt > Date.now());
+  assert.deepEqual(await otherBrowser("/api/history"), emptyHistory);
+
+  await finish(request, started);
+  await restart();
+  const { transfers: [entry] } = await request("/api/history");
+  assert.equal(entry.progress.state, "completed");
+  assert.deepEqual(await request(`/api/transfer?previewId=${entry.progress.previewId}`), entry.progress);
+  assert.deepEqual(await otherBrowser("/api/history"), emptyHistory);
+});
 
 test("demo HTTP workflows between Spotify and Apple Music, including manual matching and restart recovery", { timeout: 45_000 }, async (context) => {
   const { origin, restart } = await demoServer(context);
@@ -251,4 +285,193 @@ test("demo transfers to and from SoundCloud and YouTube Music use only the selec
       });
     }
   }
+});
+
+test("CSV migrations need only a destination account and export unresolved original tracks", { timeout: 45_000 }, async (context) => {
+  const { origin } = await demoServer(context);
+  const request = demoClient(origin);
+  const direction = "spotify-to-apple";
+  const upload = { direction, name: "Från fil", csv: [
+    "title,artist,duration_ms",
+    "Fönster mot gården,Signe Väst,218000",
+    "Så nära,Alva Jun,204000",
+    "=1+1,Exempel,",
+    "Fönster mot gården,Signe Väst,218000",
+  ].join("\n") };
+
+  await request("/api/preview", upload, 401);
+  await connect(request, ["apple"]);
+  assert.equal((await request("/api/session")).providers.spotify.connected, false);
+  await request("/api/preview", { ...upload, csv: "song,album\nLåt,Album" }, 400);
+
+  const preview = await request("/api/preview", upload);
+  assert.equal(preview.playlist.name, upload.name);
+  assert.deepEqual(preview.rows.map(({ status }) => status), ["confident", "uncertain", "missing", "confident"]);
+
+  const exportPath = `/api/transfer/export?previewId=${preview.previewId}`;
+  const selections = preview.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+  const started = await request("/api/transfer", { previewId: preview.previewId, selections });
+  const result = await finish(request, started);
+  assert.equal(result.copied, 2);
+  assert.equal(result.skipped, 2);
+
+  const history = await request("/api/history");
+  assert.ok(history.transfers.some(({ progress }) => progress.previewId === preview.previewId));
+  const unresolved = await request(`${exportPath}&scope=unresolved`);
+  assert.match(unresolved, /"Så nära","Alva Jun"/u);
+  assert.match(unresolved, /"'=1\+1","Exempel"/u);
+  assert.doesNotMatch(unresolved, /Fönster mot gården/u);
+
+  const backup = await request(exportPath);
+  const restored = await request("/api/preview", { ...upload, csv: backup });
+  assert.deepEqual(restored.rows.map(({ track }) => track.title), preview.rows.map(({ track }) => track.title));
+  assert.deepEqual(restored.rows.map(({ status }) => status), preview.rows.map(({ status }) => status));
+});
+
+test("demo migrates saved songs to a supported library or a named playlist", { timeout: 45_000 }, async (context) => {
+  const { origin } = await demoServer(context);
+  const request = demoClient(origin);
+  await connect(request, ["spotify", "apple", "youtube"]);
+  const session = await request("/api/session");
+  assert.equal(session.providers.spotify.savedSongsCanRead, true);
+  assert.equal(session.providers.apple.savedSongsCanSave, true);
+  assert.equal(session.providers.youtube.savedSongsCanSave, false);
+
+  for (const migration of [
+    { source: "spotify", direction: "spotify-to-apple", sourceName: "Gillade låtar", destination: "library", name: "Gillade låtar" },
+    { source: "apple", direction: "apple-to-youtube", sourceName: "Bibliotekslåtar", name: "Liked Songs" },
+  ]) {
+    const { direction, sourceName, source, destination, name } = migration;
+    const { savedSongs } = await request(`/api/playlists?direction=${direction}`);
+    assert.deepEqual(savedSongs, { id: "saved-songs", name: sourceName });
+    const payload = { playlistId: savedSongs.id, direction };
+    if (!destination) await request("/api/preview", { ...payload, savedSongsDestination: "library" }, 400);
+    const preview = await request("/api/preview", { ...payload, savedSongsDestination: destination });
+    assert.equal(preview.playlist.name, name);
+    assert.ok(preview.rows.every(({ track }) => track.id.startsWith(`${source}-`)));
+    const review = preview.rows.find(({ status }) => status === "uncertain");
+    assert.ok(review?.candidates[0]?.previewUrl);
+    const selections = preview.rows.map(({ position, selectedId }) => ({
+      position, trackId: position === review.position ? review.candidates[0].id : selectedId,
+    }));
+    const started = await request("/api/transfer", { previewId: preview.previewId, selections });
+    const result = await finish(request, started);
+    assert.equal(result.name, name);
+    assert.equal(result.copied, selections.filter(({ trackId }) => trackId !== null).length);
+    assert.equal(result.failed, 0);
+  }
+});
+
+test("updates an existing destination once and sends only unresolved tracks to retry", { timeout: 45_000 }, async (context) => {
+  const { origin, restart } = await demoServer(context);
+  const request = demoClient(origin);
+  const direction = "spotify-to-apple";
+  await connect(request);
+  const { playlists } = await request(`/api/playlists/destinations?direction=${direction}`);
+  const destination = playlists.find(({ id }) => id === "studiofavoriter");
+  assert.ok(destination);
+  const draftRequest = { playlistId: "kvallsskiftet", destinationId: destination.id, direction };
+  const preview = await request("/api/preview", draftRequest);
+  assert.equal(preview.destination.name, destination.name);
+  assert.ok(preview.rows.some(({ alreadyPresent }) => alreadyPresent));
+  await request(`/api/preview?previewId=${preview.previewId}`);
+
+  const selections = (draft) => draft.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+  const confirmation = { previewId: preview.previewId, selections: selections(preview) };
+  const first = await request("/api/transfer", confirmation);
+  const result = await finish(request, first);
+  assert.ok(result.alreadyPresent > 0);
+  assert.equal(result.destinationName, destination.name);
+  assert.equal(result.skipped + result.copied + result.alreadyPresent, preview.rows.length);
+  await restart();
+  const repeat = await request("/api/preview", draftRequest);
+  const repeated = await request("/api/transfer", { previewId: repeat.previewId, selections: selections(repeat) });
+  assert.equal(repeated.state, "completed");
+  assert.equal(repeated.result.copied, 0);
+  assert.equal(repeated.result.alreadyPresent, result.copied + result.alreadyPresent);
+  await request("/api/transfer", confirmation);
+
+  const retryRequest = { previewId: preview.previewId };
+  const retry = await request("/api/transfer/retry", retryRequest);
+  assert.equal((await request("/api/transfer/retry", retryRequest)).previewId, retry.previewId);
+  assert.equal(retry.retryOf, preview.previewId);
+  assert.equal(retry.destination.id, preview.destination.id);
+  assert.ok(retry.rows.length > 0);
+  assert.ok(retry.rows.every(({ selectedId, status }) => selectedId === null && status !== "unavailable"));
+  const picked = retry.rows.find(({ candidates }) => candidates.some(({ id }) => id.endsWith("-acoustic")));
+  assert.ok(picked);
+  const retryProgress = await request("/api/transfer", { previewId: retry.previewId, selections: retry.rows.map(({ position }) => ({
+    position, trackId: position === picked.position ? picked.candidates.find(({ id }) => id.endsWith("-acoustic")).id : null,
+  })) });
+  assert.equal((await finish(request, retryProgress)).copied, 1);
+  await request("/api/transfer/retry", retryRequest, 409);
+});
+
+test("scheduled sync runs without a browser after restart, reviews matches, and skips existing tracks", { timeout: 45_000 }, async (context) => {
+  const { origin, restart } = await demoServer(context);
+  const request = demoClient(origin);
+  const otherBrowser = demoClient(origin);
+  await connect(request);
+  await connect(otherBrowser);
+  const page = await fetch(origin + "/sync", { signal: AbortSignal.timeout(5000) });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Synka spellistor/);
+
+  const direction = "spotify-to-apple";
+  const choices = await request(`/api/sync?direction=${direction}`);
+  assert.ok(choices.sources.some(({ id }) => id === "kvallsskiftet"));
+  assert.ok(choices.destinations.some(({ id }) => id === "studiofavoriter"));
+  const create = { action: "create", direction, sourceId: "kvallsskiftet", destinationId: "studiofavoriter", intervalHours: 1 };
+  const schedule = await request("/api/sync", create, 201);
+  assert.equal(schedule.enabled, true);
+  assert.equal(schedule.copied, 0);
+  assert.equal(schedule.pending, 0);
+  assert.ok(schedule.nextRunAt > Date.now());
+  await request("/api/sync", create, 409);
+  assert.deepEqual((await otherBrowser("/api/sync")).schedules, []);
+  await otherBrowser("/api/sync", { action: "run", id: schedule.id }, 404);
+
+  await restart((database) => {
+    const db = new DatabaseSync(database);
+    db.prepare("UPDATE playlist_syncs SET next_run_at = ? WHERE id = ?").run(Date.now() - 1000, schedule.id);
+    db.close();
+  });
+  let synced;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const current = (await request("/api/sync")).schedules[0];
+    if (current.lastRunAt) { synced = current; break; }
+    await delay(100);
+  }
+  assert.equal(synced?.copied, 1);
+  assert.equal(synced.pending, 2);
+  const { previewId } = await request("/api/sync", { action: "review", id: schedule.id });
+  const preview = await request(`/api/preview?previewId=${previewId}`);
+  assert.equal(preview.destination.id, "studiofavoriter");
+  assert.deepEqual(preview.rows.map(({ track }) => track.title), ["Så nära", "Hemväg"]);
+  assert.ok(preview.rows.every(({ selectedId }) => selectedId === null));
+  const selections = preview.rows.map(({ position, candidates }) => ({ position, trackId: position === 0 ? candidates[0].id : null }));
+  const result = await finish(request, await request("/api/transfer", { previewId, selections }));
+  assert.equal(result.copied, 1);
+  assert.equal((await request("/api/sync")).schedules[0].pending, 0);
+  const secondRun = await request("/api/sync", { action: "run", id: schedule.id });
+  assert.equal(secondRun.copied, 1);
+  assert.equal(secondRun.pending, 0);
+  assert.equal((await request("/api/sync", { action: "pause", id: schedule.id })).enabled, false);
+  assert.equal((await request("/api/sync", { action: "enable", id: schedule.id })).enabled, true);
+  assert.deepEqual(await request("/api/sync", { action: "delete", id: schedule.id }), { deleted: true });
+  assert.deepEqual((await request("/api/sync")).schedules, []);
+});
+
+test("clearing a sync queue invalidates the open review draft", { timeout: 30_000 }, async (context) => {
+  const { origin } = await demoServer(context);
+  const request = demoClient(origin);
+  await connect(request);
+  const schedule = await request("/api/sync", {
+    action: "create", direction: "spotify-to-apple", sourceId: "kvallsskiftet", destinationId: "studiofavoriter", intervalHours: 24,
+  }, 201);
+  await request("/api/sync", { action: "run", id: schedule.id });
+  const { previewId } = await request("/api/sync", { action: "review", id: schedule.id });
+  assert.equal((await request("/api/sync", { action: "clearQueue", id: schedule.id })).pending, 0);
+  await request(`/api/preview?previewId=${previewId}`, undefined, 409);
+  assert.equal((await request("/api/sync", { action: "run", id: schedule.id })).pending, 0);
 });

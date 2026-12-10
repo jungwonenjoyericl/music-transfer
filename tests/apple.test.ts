@@ -7,6 +7,7 @@ import {
   followAppleArtist,
   getApplePlaylists,
   readApplePlaylist,
+  saveAppleLibraryTracks,
   searchAppleArtists,
   searchAppleTracks,
   verifyAppleMusicUserToken,
@@ -135,6 +136,38 @@ test("sends a bodyless request to favorite a catalog artist and accepts 202", as
 
   await assert.rejects(() => followAppleArtist(fakeToken, "r.library-only"), { status: 422 });
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("verifies Apple library membership after the add-to-library request is accepted", async (context) => {
+  const fetch = context.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    const url = new URL(input);
+    assert.equal(new Headers(options.headers).get("Music-User-Token"), fakeToken);
+    if (options.method === "POST") {
+      assert.equal(url.pathname, "/v1/me/library");
+      assert.equal(url.searchParams.get("ids[songs]"), "123,456");
+      return new Response(null, { status: 202 });
+    }
+    assert.equal(url.pathname, "/v1/catalog/se/songs");
+    assert.equal(url.searchParams.get("relate"), "library");
+    assert.equal(url.searchParams.get("ids"), "123,456");
+    return Response.json({ data: ["123", "456"].map((id) => ({
+      id,
+      relationships: { library: { data: [{ id: `i.${id}`, type: "library-songs" }] } },
+    })) });
+  });
+
+  await saveAppleLibraryTracks(fakeToken, "se", ["123", "456", "123"]);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("keeps an Apple library write unconfirmed when the verification read fails", async (context) => {
+  context.mock.method(globalThis, "fetch", async (_input: string, options: RequestInit) =>
+    new Response(null, { status: options.method === "POST" ? 202 : 401 }),
+  );
+  await assert.rejects(() => saveAppleLibraryTracks(fakeToken, "se", ["123"]), {
+    status: 502,
+    message: /tog emot begäran men låtarna kunde ännu inte bekräftas/,
+  });
 });
 
 test("reads editable Apple library playlists and enriches songs without changing source order", async (context) => {

@@ -33,6 +33,7 @@ interface SoundCloudTrack {
   isrc?: string | null;
   access?: "playable" | "preview" | "blocked" | null;
   streamable?: boolean;
+  user_favorite?: boolean;
   sharing?: "public" | "private";
   embeddable_by?: string;
   permalink_url?: string;
@@ -87,6 +88,9 @@ async function soundCloudRequest(url: URL, accessToken: string, write?: Write): 
 }
 
 async function readSoundCloudResponse<T>(response: Response, write?: Write): Promise<T> {
+  if (write?.method === "POST" && !write.body && [400, 404, 422].includes(response.status)) {
+    throw new WriteRejected("SoundCloud kunde inte gilla den här låten.", 422);
+  }
   let message: string;
   switch (response.status) {
     case 401:
@@ -270,6 +274,44 @@ function toTrack(item: SoundCloudTrack | null): Track | undefined {
   };
 }
 
+function toSourceTrack(item: SoundCloudTrack | null, position: number): SourceTrack {
+  const track = toTrack(item);
+  if (track) return { track };
+  return {
+    track: {
+      id: item?.urn ?? `soundcloud-unavailable-${position}`,
+      title: item?.title || "Otillgänglig låt",
+      artist: item?.user?.username ?? "",
+      durationMs: item?.duration ?? null,
+    },
+    unavailable: true,
+  };
+}
+
+export async function getSoundCloudLikedTracks(): Promise<SourceTrack[]> {
+  const client = await createSoundCloudClient();
+  const tracks: SourceTrack[] = [];
+  const first = apiUrl("/me/likes/tracks", { linked_partitioning: "true", access: allAccess, limit: "50" });
+  for await (const page of soundCloudPages<SoundCloudTrack | null>(client, first, 50)) {
+    for (const item of page) tracks.push(toSourceTrack(item, tracks.length));
+  }
+  return tracks;
+}
+
+export async function likeSoundCloudTrack(trackId: string): Promise<void | { alreadyPresent: number }> {
+  if (!trackUrn.test(trackId)) throw new WriteRejected("SoundCloud kunde inte identifiera låten.", 422);
+  const client = await createSoundCloudClient();
+  try {
+    await client.request(apiUrl(`/likes/tracks/${trackId}`), { method: "POST" });
+  } catch (error) {
+    if (error instanceof WriteRejected && error.status === 422) {
+      const current = await client.request<SoundCloudTrack>(apiUrl(`/tracks/${trackId}`)).catch(() => undefined);
+      if (current?.user_favorite === true) return { alreadyPresent: 1 };
+    }
+    throw error;
+  }
+}
+
 export async function getSoundCloudPlaylists(): Promise<SourcePlaylist[]> {
   const client = await createSoundCloudClient();
   const playlists: SourcePlaylist[] = [];
@@ -307,18 +349,7 @@ export async function readSoundCloudPlaylist(playlistId: string) {
 
   const tracks: SourceTrack[] = [];
   for await (const page of getPlaylistTracks(client, playlistId)) {
-    for (const item of page) {
-      const track = toTrack(item);
-      tracks.push(track ? { track } : {
-        track: {
-          id: item?.urn ?? `soundcloud-unavailable-${tracks.length}`,
-          title: item?.title || "Otillgänglig låt",
-          artist: item?.user?.username ?? "",
-          durationMs: item?.duration ?? null,
-        },
-        unavailable: true,
-      });
-    }
+    for (const item of page) tracks.push(toSourceTrack(item, tracks.length));
   }
   return { playlist, tracks };
 }

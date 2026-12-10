@@ -2,6 +2,7 @@ import { demoExamples, directions, type Provider, type TransferDirection } from 
 import { AppError } from "./errors";
 import { normalizeText } from "./matching";
 import type { LookupTarget } from "./preview";
+import { savedSongsSource } from "./saved-song-options";
 import { WriteRejected, type TransferTarget } from "./transfer";
 import type { Track } from "./types";
 import type { SourcePlaylist, SourceTrack } from "./workflow-types";
@@ -89,8 +90,14 @@ const appleLists = [
 const lists: Record<Provider, (typeof spotifyLists)[number][]> = {
   spotify: spotifyLists,
   apple: appleLists,
-  soundcloud: [{ id: demoExamples.soundcloud, name: "Nattljus", positions: [7, 3, 1, 6, 8, 11] }],
-  youtube: [{ id: demoExamples.youtube, name: "Söndagsmix", positions: [4, 3, 10, 8, 7, 0] }],
+  soundcloud: [
+    { id: demoExamples.soundcloud, name: "Nattljus", positions: [7, 3, 1, 6, 8, 11] },
+    { id: "regnpaus", name: "Regnpaus", positions: [1, 4, 8, 2, 0] },
+  ],
+  youtube: [
+    { id: demoExamples.youtube, name: "Söndagsmix", positions: [4, 3, 10, 8, 7, 0] },
+    { id: "sena-kvallar", name: "Sena kvällar", positions: [8, 11, 6, 3, 1] },
+  ],
 };
 
 function demoPlaylist({ positions, ...list }: (typeof spotifyLists)[number]): SourcePlaylist {
@@ -115,6 +122,20 @@ export function readDemoPlaylist(id: string, direction: TransferDirection) {
       };
     }),
   };
+}
+
+const demoSavedPositions: Record<Provider, number[]> = {
+  apple: [0, 3, 5, 6, 8],
+  soundcloud: [3, 4, 6, 7, 11],
+  spotify: [1, 2, 3, 4, 9],
+  youtube: [0, 3, 4, 7, 10],
+};
+
+export function readDemoSavedSongs(source: Provider) {
+  const entries = demoSavedPositions[source].map((position) => ({
+    track: { ...tracks[position], id: `${source}-${tracks[position].id}` },
+  }));
+  return { playlist: { ...savedSongsSource(source), trackCount: entries.length }, tracks: entries };
 }
 
 export function demoLookupTarget(direction: TransferDirection): LookupTarget {

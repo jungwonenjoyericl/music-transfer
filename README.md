@@ -16,6 +16,21 @@ npm run dev
 
 Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att visa låtar som behöver granskas. Prova **Så nära** och lyssna på de två demoklippen. Klicka på **Välj till spellistan** för den version du vill ha. Med **Sök manuellt** kan du också söka efter en annan titel eller artist och lyssna på träffarna. Klicka på **Kopiera** när låtvalen är klara. Demoläget använder exempeldata och egna instrumentala klipp.
 
+## Kopiera flera spellistor och gillade låtar
+
+- Välj **Flera spellistor**, markera listorna och öppna förhandsgranskningen. Granska föreslagna versioner per spellista i samma kö. Kopiera de färdiggranskade listorna med en bekräftelse. Varje spellista får ett eget resultat.
+- För att fylla på en spellista väljer du **Välj befintlig spellista** före förhandsgranskningen. Appen lägger till valda låtar i källans ordning och visar vilka som redan finns enligt måltjänstens låt-ID eller inspelningskod (ISRC).
+- **Gillade låtar** läser Spotifys sparade låtar och SoundClouds gillningar. Apple Music visar **Bibliotekslåtar** och YouTube Music visar **Gillade musikvideor** via YouTube Data API. Du kan spara i biblioteket på Spotify, Apple Music och SoundCloud, eller välja en spellista. YouTube Music använder en spellista med namnet **Liked Songs** när du skapar en ny. Spotify kan behöva ny åtkomst till biblioteket. Apple Music räknar en låt som sparad först när biblioteket bekräftar den.
+- **Historik** visar upp till 100 sparade spellistekopieringar från samma webbläsare och anslutna konton. Välj **Visa resultat** för att granska eller återuppta kopieringen. När ett jobb är avslutat öppnar **Granska och försök igen** en ny granskning av överhoppade och misslyckade låtar. Godkända omförsök återanvänder målspellistan.
+
+## Importera och exportera CSV
+
+Välj och anslut måltjänsten och klicka på **Importera CSV** för att söka efter låtar från en fil. **Hämta CSV-exempel** ger två låtar som går att matcha i demoläget. Granska träffarna och välj vilka låtar du vill kopiera.
+
+Spara filen som UTF-8 med kolumnerna `title` och `artist`. Speltid i `duration_ms` och inspelningskod i `isrc` hjälper appen att hitta rätt version. Du kan också ange `album`. Appen läser kommatecken, semikolon och tabbar som avgränsare och tar emot upp till 10 000 låtar i en fil på högst 2 MB.
+
+**Ladda ner CSV** i förhandsgranskningen och **Exportera alla låtar** i resultatet sparar den ursprungliga låtlistan i samma ordning, inklusive dubbletter. Använd **Exportera olösta låtar** för att spara rader som återstår. Filerna kan importeras på nytt. Kontrollera obekräftade låtar i måltjänsten före en ny kopiering.
+
 ## Anslut riktiga konton
 
 1. Skapa en app för Spotify Web API. Ange dess klient-ID och klienthemlighet i `.env.local`. Registrera exakt `http://127.0.0.1:3000/api/spotify/callback` som redirect URI. För en annan appadress sätter du `APP_ORIGIN` till den adressens origin och registrerar motsvarande `/api/spotify/callback`. Spotify kräver HTTPS utom för loopback-IP-adresser. Nya appar i Development Mode kräver Premium för appägaren och tillåter högst fem godkända användare. Lägg till testkontona i Spotify-appen. [Spotifys redirectkrav](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri) · [Spotifys kvotlägen](https://developer.spotify.com/documentation/web-api/concepts/quota-modes) · [Spotifys migreringsguide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
@@ -43,6 +58,12 @@ Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att vis
 - SoundClouds följningar är kopplade till användarprofiler. YouTube Data API använder kanalprenumerationer, även för musikinnehåll. [SoundCloud API](https://developers.soundcloud.com/docs/api/explorer/open-api) · [YouTube subscriptions](https://developers.google.com/youtube/v3/docs/subscriptions)
 - Apple Music-kopplingen kan skapa favoritbegäran för en katalogartist. En bibliotekartist är en separat resurs, och översikten över följda artister kan därför inte hämtas via appens Apple Music-integration. [Lägg till favorit i Apple Music](https://developer.apple.com/documentation/applemusicapi/add-resource-to-favorites)
 
+## Schemalagd spellistesynk
+
+Öppna **Synk**, välj en källspellista, en befintlig målspellista och ett intervall. **Kontrollera nu** kör en extra kontroll. Du kan pausa, återaktivera eller ta bort ett schema. Schemat bevakar nya låtar efter att det sparats. Det lägger till inspelningar med verifierad ISRC-match och hoppar över låtar som redan finns på målet. Övriga låtar hamnar i en granskningskö där du kan lyssna på förslag och godkänna versioner. Käll- och målspellistor skrivs aldrig över av synken.
+
+I demoläget simulerar den första kontrollen nya låtar, så både automatisk kopiering och granskningskön går att prova. För en liveserver genererar du en krypteringsnyckel med `openssl rand -hex 32` och sparar den som miljöhemligheten `MUSIC_TRANSFER_SYNC_KEY`. Använd samma hemlighet och `MUSIC_TRANSFER_DB_PATH` på alla Node-processer som kör appen. När en användare godkänner ett schema sparas de två kontoanslutningarna krypterat, så att den körande Node-servern kan kontrollera spellistor även när sidan har stängts. Avstängda processer tar upp förfallna scheman vid nästa start. Om en tjänst återkallar en behörighet pausas schemat tills anslutningen förnyas. Om Apple Music utfärdar en ny användartoken behöver Apple-schemat skapas om. Scheman sparas tills användaren tar bort dem eller 30 dagar har gått sedan senaste besöket på Synk i samma webbläsare.
+
 ## API och matchning
 
 ### Spotify och Apple Music
@@ -62,7 +83,7 @@ Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att vis
 - Utan matchande ISRC kräver automatiskt val en entydig träff på normaliserad titel och artist, högst 2,5 sekunders skillnad i speltid och inga tydliga tecken på en alternativ version. Osäkra träffar börjar som överhoppade och kan väljas manuellt. Lokala filer och poster som saknar låtdata eller ligger utanför tjänstens musikkatalog hoppas över.
 - För osäkra träffar visas närmaste version först. Appen använder måltjänstens förhandsklipp eller inbäddade spelare där det finns stöd.
 - Låtar skrivs i källans ordning, i grupper om högst 50 där API:et stödjer det. När måltjänsten avvisar hela gruppen på grund av ogiltiga låtreferenser prövar appen gruppen låt för låt. Vid en anropsbegränsning sparas steget så att kopieringen kan fortsätta efter väntetiden som tjänsten anger.
-- Förhandsgranskningar sparas i SQLite i 30 minuter och påbörjade kopieringar i upp till 24 timmar efter senaste uppdatering. Länken i adressfältet öppnar statusen i samma webbläsarsession med samma anslutna konton. **Fortsätt kopiera** fortsätter från senaste bekräftade steg och återanvänder den skapade spellistan. Om ett skrivsvar uteblir visas vilka delresultat som är bekräftade och hur många låtar som behöver kontrolleras i måltjänsten.
+- Förhandsgranskningar sparas i SQLite i 30 minuter och påbörjade spellistekopieringar i upp till 30 dagar efter senaste uppdatering. Länken i adressfältet öppnar statusen i samma webbläsare med samma anslutna konton. **Fortsätt kopiera** fortsätter från senaste bekräftade steg och återanvänder den skapade spellistan. Om ett skrivsvar uteblir visas vilka delresultat som är bekräftade och hur många låtar som behöver kontrolleras i måltjänsten.
 - Databasen ligger som standard i `.data/music-transfer.sqlite`. Sätt `MUSIC_TRANSFER_DB_PATH` till en sökväg på en beständig volym i drift. Alla processer som hanterar samma kopieringar behöver använda samma SQLite-fil.
 
 ## Kontroller
