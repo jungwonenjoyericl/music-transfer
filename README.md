@@ -27,7 +27,7 @@ Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att vis
 
 ## Överför följda artister
 
-1. Öppna **Följda artister** och välj källa och mål. I demoläget laddar **Prova artistöverföring** in en färdig lista. Med riktiga konton ansluter du båda tjänsterna och väljer **Förhandsgranska artister**.
+1. Öppna **Följda artister** och välj källa och mål. I demoläget laddar **Prova artistöverföring** in en färdig lista. Med riktiga konton ansluter du båda tjänsterna och väljer **Hämta följda artister**.
 2. Granska profilerna. Namn som matchar sorteras först bland förslagen. För SoundCloud och YouTube Music väljer du målprofil manuellt. Om rätt profil saknas kan du söka i måltjänsten på samma rad. Profillänkar och märkning av befintliga följningar finns där leverantören lämnar ut informationen.
 3. Bekräfta valen för att lägga till följningar, prenumerationer eller artistfavoriter. Appen lämnar dina befintliga följningar på källan och målet i fred. Om en vald profil redan följs markeras den i resultatet och hoppas över vid skrivningen.
 4. Resultatet visar följda, redan följda, överhoppade och misslyckade rader. Apple Music rapporteras som **Begäran mottagen** när tjänsten accepterar en favorit asynkront. Vid paus kan du öppna samma länk i samma webbläsare med samma konton och fortsätta där överföringen stannade.
