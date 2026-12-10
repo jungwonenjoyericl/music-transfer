@@ -1,7 +1,26 @@
 import Image from "next/image";
-import { ArrowRight, Check, CirclePlay, Cloud, Disc3, Headphones, Link2, ListMusic, Music, Send } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, AudioLines, Check, CirclePlay, Cloud, Disc3, Headphones, Link2, ListMusic, Music, Send, UsersRound } from "lucide-react";
 import { directions, type Provider, type TransferDirection } from "@/lib/direction";
 import type { SourcePlaylist } from "@/lib/workflow-types";
+
+export function WorkflowHeader({ active, demo }: { active: "playlists" | "artists"; demo?: boolean }) {
+  return (
+    <header className="topbar">
+      <div className="shell topbar-inner">
+        <Link className="wordmark" href="/">
+          <span className="wordmark-icon" aria-hidden="true"><AudioLines size={21} strokeWidth={2.6} /></span>
+          MusicTransfer
+        </Link>
+        <nav className="workflow-tabs" aria-label="Typ av överföring">
+          <Link href="/" aria-current={active === "playlists" ? "page" : undefined}><ListMusic size={15} aria-hidden="true" /> Spellistor</Link>
+          <Link href="/artists" aria-current={active === "artists" ? "page" : undefined}><UsersRound size={15} aria-hidden="true" /> Följda artister</Link>
+        </nav>
+        {demo && <div className="demo-badge"><i aria-hidden="true" /> Demoläge</div>}
+      </div>
+    </header>
+  );
+}
 
 export function ServiceIcon({ provider }: { provider: Provider }) {
   if (provider === "apple") {

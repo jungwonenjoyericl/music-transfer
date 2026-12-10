@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { getAppleConnection } from "./apple-session";
 import { isDemoMode, providerConfigured, secureCookies } from "./config";
-import { directions, isProvider, providerIds, providers, type TransferDirection } from "./direction";
+import { artistCapabilities, directions, isProvider, providerIds, providers, supportsArtistDirection, type Provider, type TransferDirection } from "./direction";
 import { AppError } from "./errors";
 import { previewStore } from "./preview-store";
 import { getSoundCloudConnection } from "./soundcloud-auth";
@@ -31,7 +31,16 @@ function status(demo: boolean, connectionStatus: SessionStatus["providers"]): Se
 }
 
 function demoStatus(connected: Set<string>): SessionStatus {
-  const entries = providerIds.map((id) => [id, { available: true, connected: connected.has(id), canWrite: connected.has(id) }]);
+  const entries = providerIds.map((id) => {
+    const active = connected.has(id);
+    return [id, {
+      available: true,
+      connected: active,
+      canWrite: active,
+      artistCanRead: active && artistCapabilities[id].source,
+      artistCanFollow: active && artistCapabilities[id].target,
+    }];
+  });
   return status(true, Object.fromEntries(entries) as SessionStatus["providers"]);
 }
 
@@ -43,6 +52,19 @@ async function liveConnections() {
     providerConfigured("youtube") ? getYouTubeConnection() : null,
   ]);
   return { spotify, apple, soundcloud, youtube };
+}
+
+function artistAccess(id: Provider, connections: Awaited<ReturnType<typeof liveConnections>>) {
+  const connected = Boolean(connections[id]);
+  if (id === "spotify") {
+    const artistCanRead = connections.spotify?.canReadArtists === true;
+    return { artistCanRead, artistCanFollow: artistCanRead && connections.spotify?.canFollowArtists === true };
+  }
+  return {
+    artistCanRead: connected && artistCapabilities[id].source,
+    artistCanFollow: connected && artistCapabilities[id].target
+      && (id !== "youtube" || connections.youtube?.canWrite === true),
+  };
 }
 
 export async function sessionStatus(): Promise<SessionStatus> {
@@ -58,6 +80,7 @@ export async function sessionStatus(): Promise<SessionStatus> {
       available: providerConfigured(id),
       connected: Boolean(connection),
       canWrite: Boolean(connection && (!("canWrite" in connection) || connection.canWrite === true)),
+      ...artistAccess(id, connections),
     }];
   });
   return status(false, Object.fromEntries(entries) as SessionStatus["providers"]);
@@ -100,6 +123,24 @@ export async function requireSession(direction: TransferDirection) {
 }
 
 export type WorkflowSession = Awaited<ReturnType<typeof requireSession>>;
+
+export function assertArtistDirection(direction: TransferDirection): void {
+  if (!supportsArtistDirection(direction)) {
+    throw new AppError("Apple Music kan ta emot artistfavoriter. Välj en annan källa för att läsa följda artister.", 400);
+  }
+}
+
+export function assertArtistAccess(session: WorkflowSession, direction: TransferDirection): void {
+  assertArtistDirection(direction);
+  if (session.demo) return;
+  const { source, target, sourceName, targetName } = directions[direction];
+  if (!artistAccess(source, session.connections).artistCanRead) {
+    throw new AppError(`Anslut ${sourceName} igen och godkänn läsning av följda artister.`, 403);
+  }
+  if (!artistAccess(target, session.connections).artistCanFollow) {
+    throw new AppError(`Anslut ${targetName} igen och godkänn att appen får lägga till följningar.`, 403);
+  }
+}
 
 export function assertDirectionAccess(session: WorkflowSession, direction: TransferDirection) {
   if (session.demo) return;

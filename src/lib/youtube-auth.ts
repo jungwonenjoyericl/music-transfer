@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
-import { directions, parseDirection, type TransferDirection } from "@/lib/direction";
+import { directions, parseDirection, parseTransferIntent, type TransferDirection, type TransferIntent } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
 
 const authorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -100,11 +100,11 @@ export async function requireYouTubeSession(): Promise<YouTubeSession> {
   return session;
 }
 
-export async function startYouTubeAuthorization(direction: TransferDirection) {
+export async function startYouTubeAuthorization(direction: TransferDirection, intent: TransferIntent = "playlists") {
   const { clientId } = credentials();
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
-  (await cookies()).set(stateCookie, [state, direction, verifier].join("."), {
+  (await cookies()).set(stateCookie, [state, direction, verifier, intent].join("."), {
     ...cookieOptions(callbackPath), maxAge: 600,
   });
 
@@ -128,13 +128,13 @@ export async function consumeYouTubeState(state: string | null) {
   const stored = jar.get(stateCookie)?.value;
   jar.set(stateCookie, "", { ...cookieOptions(callbackPath), maxAge: 0 });
   if (!state || !stored) return;
-  const [expectedState, savedDirection, verifier] = stored.split(".");
+  const [expectedState, savedDirection, verifier, savedIntent] = stored.split(".");
   const expected = Buffer.from(expectedState);
   const actual = Buffer.from(state);
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return;
   const direction = parseDirection(savedDirection);
   if (!direction || !verifier || !/^[A-Za-z0-9_-]{43}$/.test(verifier)) return;
-  return { direction, verifier };
+  return { direction, verifier, intent: parseTransferIntent(savedIntent) ?? "playlists" };
 }
 
 async function requestToken(params: URLSearchParams): Promise<YouTubeTokenResponse> {

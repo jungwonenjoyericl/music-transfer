@@ -4,7 +4,6 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
-  AudioLines,
   Check,
   ChevronDown,
   CircleAlert,
@@ -22,42 +21,13 @@ import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
 import type { Track } from "@/lib/types";
 import type { PreviewResponse, SessionStatus, TransferProgress } from "@/lib/workflow-types";
 import { PreviewTracks, TransferSummary } from "./transfer-view";
-import { PlaylistCover, ProviderRoute, ServiceIcon, WorkflowSteps } from "./workflow-ui";
+import { errorText, postJson, requestJson, RequestError } from "./workflow-http";
+import { PlaylistCover, ProviderRoute, ServiceIcon, WorkflowHeader, WorkflowSteps } from "./workflow-ui";
 
 type Playlist = PreviewResponse["playlist"];
 
 const oauthProviders = ["spotify", "soundcloud", "youtube"] as const;
 const oauthReturnKey = "musictransfer-oauth-return";
-
-class RequestError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
-
-async function requestJson<T>(path: string, fallback: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, { ...options, cache: "no-store" });
-  const body: unknown = await response.json().catch(() => undefined);
-  if (!response.ok || !body) {
-    const message = typeof body === "object" && body !== null && "error" in body
-      ? body.error
-      : undefined;
-    throw new RequestError(typeof message === "string" ? message : fallback, response.status);
-  }
-  return body as T;
-}
-
-function postJson(body: unknown): RequestInit {
-  return {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  };
-}
-
-function errorText(error: unknown, fallback: string) {
-  return error instanceof Error && !(error instanceof TypeError) ? error.message : fallback;
-}
 
 function transferStatusUrl(previewId: string): string {
   return `/api/transfer?previewId=${encodeURIComponent(previewId)}`;
@@ -365,17 +335,7 @@ export default function MusicTransfer() {
   return (
     <>
       <a className="skip-link" href="#connections">Till överföringen</a>
-      <header className="topbar">
-        <div className="shell topbar-inner">
-          <div className="wordmark">
-            <span className="wordmark-icon" aria-hidden="true"><AudioLines size={21} strokeWidth={2.6} /></span>
-            MusicTransfer
-          </div>
-          {session?.demo && (
-            <div className="demo-badge"><i aria-hidden="true" /> Demoläge</div>
-          )}
-        </div>
-      </header>
+      <WorkflowHeader active="playlists" demo={session?.demo} />
 
       <main className="shell">
         <section className="hero" aria-labelledby="page-title">

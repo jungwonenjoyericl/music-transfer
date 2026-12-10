@@ -1,4 +1,5 @@
 import { AppError } from "@/lib/errors";
+import type { Artist } from "@/lib/artist-types";
 import {
   clearSpotifySession,
   refreshSpotifySession,
@@ -12,6 +13,8 @@ import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
 
 const spotifyApi = "https://api.spotify.com";
 const playlistsPath = "/v1/me/playlists";
+const followingPath = "/v1/me/following";
+const spotifyId = /^[a-z\d]{22}$/i;
 
 interface SpotifyPage<T> {
   items: T[];
@@ -50,27 +53,37 @@ interface SpotifyPlaylistItemData {
   track?: SpotifyItemData | null;
 }
 
+interface SpotifyArtistData {
+  id?: string;
+  name?: string;
+  images?: { url?: string }[] | null;
+}
+
+type SpotifyWrite = { method: "POST"; body: object } | { method: "PUT" };
+
 function spotifyUrl(path: string, search: Record<string, string> = {}) {
   const url = new URL(path, spotifyApi);
   url.search = new URLSearchParams(search).toString();
   return url;
 }
 
-async function spotifyRequest(url: URL, accessToken: string, body?: object): Promise<Response> {
+async function spotifyRequest(url: URL, accessToken: string, write?: SpotifyWrite): Promise<Response> {
+  const body = write?.method === "POST" ? write.body : undefined;
   try {
     return await fetch(url, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
-      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+      method: write?.method ?? "GET",
+      ...(body ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new AppError(body
-      ? "Spotify bekräftade inte skrivningen. Kontrollera spellistan i Spotify."
+    throw new AppError(write
+      ? "Spotify bekräftade inte skrivningen. Kontrollera resultatet i Spotify."
       : "Det gick inte att nå Spotify. Försök igen.", 502);
   }
 }
@@ -114,19 +127,25 @@ async function createSpotifyClient() {
     return refreshing;
   }
 
-  function send(url: URL, body?: object) {
-    if (body && !session.canWrite) {
+  function send(url: URL, write?: SpotifyWrite, readsFollowedArtists = false) {
+    if (readsFollowedArtists && !session.canReadArtists) {
+      throw new AppError("Anslut Spotify igen och godkänn att appen får läsa vilka artister du följer.", 403);
+    }
+    if (write?.method === "POST" && !session.canWrite) {
       throw new WriteRejected("Anslut Spotify igen och godkänn att appen får skapa privata spellistor.", 403);
     }
-    return spotifyRequest(url, session.accessToken, body);
+    if (write?.method === "PUT" && !session.canFollowArtists) {
+      throw new WriteRejected("Anslut Spotify igen och godkänn att appen får följa artister.", 403);
+    }
+    return spotifyRequest(url, session.accessToken, write);
   }
 
-  async function request(url: URL, body?: object) {
+  async function request(url: URL, write?: SpotifyWrite, readsFollowedArtists = false) {
     async function refreshBeforeRequest() {
       try {
         await refresh();
       } catch (error) {
-        if (body && error instanceof AppError) {
+        if (write && error instanceof AppError) {
           const retryAt = error.status === 401 ? undefined : Date.now() + 5000;
           throw new WriteRejected(error.message, error.status, retryAt);
         }
@@ -136,10 +155,10 @@ async function createSpotifyClient() {
 
     if (session.accessExpiresAt <= Date.now() + 30_000) await refreshBeforeRequest();
     const accessToken = session.accessToken;
-    let response = await send(url, body);
+    let response = await send(url, write, readsFollowedArtists);
     if (response.status === 401) {
       if (session.accessToken === accessToken) await refreshBeforeRequest();
-      response = await send(url, body);
+      response = await send(url, write, readsFollowedArtists);
       if (response.status === 401) await clearSpotifySession();
     }
     return response;
@@ -147,11 +166,14 @@ async function createSpotifyClient() {
 
   return {
     userId: session.userId,
-    async get<T>(url: URL) {
-      return readSpotifyResponse<T>(await request(url));
+    async get<T>(url: URL, readsFollowedArtists = false) {
+      return readSpotifyResponse<T>(await request(url, undefined, readsFollowedArtists));
     },
     post(url: URL, body: object) {
-      return request(url, body);
+      return request(url, { method: "POST", body });
+    },
+    putFollow(url: URL) {
+      return request(url, { method: "PUT" });
     },
   };
 }
@@ -283,6 +305,72 @@ export async function spotifyLookupTarget(): Promise<LookupTarget> {
     },
     search,
   };
+}
+
+function spotifyArtist(artist: SpotifyArtistData | null): Artist[] {
+  if (!artist?.id || !spotifyId.test(artist.id) || !artist.name?.trim()) return [];
+  return [{
+    id: artist.id,
+    name: artist.name.trim(),
+    url: `https://open.spotify.com/artist/${artist.id}`,
+    artworkUrl: providerHttpsUrl(artist.images?.[0]?.url, ["i.scdn.co", "image-cdn-ak.spotifycdn.com", "image-cdn-fa.spotifycdn.com"]),
+  }];
+}
+
+export async function getSpotifyFollowedArtists(): Promise<Artist[]> {
+  const client = await createSpotifyClient();
+  const first = spotifyUrl(followingPath, { type: "artist", limit: "50" });
+  let next: URL | null = first;
+  const visited = new Set<string>();
+  const artists = new Map<string, Artist>();
+  while (next) {
+    if (next.origin !== spotifyApi || next.pathname !== followingPath || next.searchParams.get("type") !== "artist"
+        || next.username || next.password || visited.has(next.href)) {
+      throw new AppError("Spotify skickade en ogiltig pagineringslänk för följda artister.", 502);
+    }
+    visited.add(next.href);
+    const response: { artists?: SpotifyPage<SpotifyArtistData | null> } = await client.get(next, true);
+    const page = response.artists;
+    if (!Array.isArray(page?.items)) throw new AppError("Spotify skickade ett oväntat svar för följda artister.", 502);
+    for (const artist of page.items.flatMap(spotifyArtist)) artists.set(artist.id, artist);
+    if (page.next && !URL.canParse(page.next, first)) {
+      throw new AppError("Spotify skickade en ogiltig pagineringslänk för följda artister.", 502);
+    }
+    next = page.next ? new URL(page.next, first) : null;
+  }
+  return [...artists.values()];
+}
+
+export async function spotifyArtistSearch() {
+  const client = await createSpotifyClient();
+  return async (query: string): Promise<Artist[]> => {
+    const { artists } = await client.get<{ artists?: SpotifyPage<SpotifyArtistData | null> }>(
+      spotifyUrl("/v1/search", { q: query, type: "artist", limit: "10" }),
+    );
+    return artists?.items.flatMap(spotifyArtist) ?? [];
+  };
+}
+
+export async function followSpotifyArtist(id: string): Promise<void> {
+  if (!spotifyId.test(id)) throw new WriteRejected("Spotify-artistens ID är ogiltigt.", 422);
+  const client = await createSpotifyClient();
+  let response = await client.putFollow(spotifyUrl("/v1/me/library", { uris: `spotify:artist:${id}` }));
+  // The legacy follow endpoint may remain available to apps in Extended Quota Mode.
+  // Only retry with that endpoint after a definite rejection of the modern request.
+  if ([400, 403, 404, 405, 422].includes(response.status)) {
+    response = await client.putFollow(spotifyUrl(followingPath, { type: "artist", ids: id }));
+  }
+  if (response.ok) return;
+  if (response.status === 429) {
+    throw new WriteRejected("Spotify begränsar antalet nya följningar just nu.", 429, rateLimitRetryAt(response));
+  }
+  if (response.status === 403 || response.status === 404 || response.status === 405) {
+    throw new WriteRejected("Spotify gav inte appen åtkomst att följa artisten. Kontrollera behörigheten för Spotify-appen.", response.status);
+  }
+  if (response.status === 400 || response.status === 422) {
+    throw new WriteRejected("Spotify avvisade artistföljningen.", 422);
+  }
+  assertSpotifyWrite(response);
 }
 
 function assertSpotifyWrite(response: Response, addingTracks = false): void {

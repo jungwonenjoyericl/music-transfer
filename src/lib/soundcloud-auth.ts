@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
-import { parseDirection, type TransferDirection } from "@/lib/direction";
+import { parseDirection, parseTransferIntent, type TransferDirection, type TransferIntent } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
 
 const accountsOrigin = "https://secure.soundcloud.com";
@@ -85,11 +85,11 @@ export async function requireSoundCloudSession() {
   return session;
 }
 
-export async function startSoundCloudAuthorization(direction: TransferDirection) {
+export async function startSoundCloudAuthorization(direction: TransferDirection, intent: TransferIntent = "playlists") {
   const { clientId } = credentials();
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
-  (await cookies()).set(stateCookie, `${state}.${verifier}.${direction}`, {
+  (await cookies()).set(stateCookie, `${state}.${verifier}.${direction}.${intent}`, {
     ...cookieOptions(callbackPath),
     maxAge: 10 * 60,
   });
@@ -112,13 +112,14 @@ export async function consumeSoundCloudState(state: string | null) {
   jar.set(stateCookie, "", { ...cookieOptions(callbackPath), maxAge: 0 });
   if (!state || !saved) return;
 
-  const [expectedState, verifier, rawDirection] = saved.split(".");
+  const [expectedState, verifier, rawDirection, rawIntent] = saved.split(".");
   const expected = Buffer.from(expectedState);
   const actual = Buffer.from(state);
   const direction = parseDirection(rawDirection);
+  const intent = parseTransferIntent(rawIntent);
   if (!direction || !/^[\w-]{43}$/.test(verifier) ||
       actual.length !== expected.length || !timingSafeEqual(actual, expected)) return;
-  return { direction, verifier };
+  return { direction, verifier, intent };
 }
 
 async function requestSoundCloudToken(params: Record<string, string>): Promise<SoundCloudToken> {

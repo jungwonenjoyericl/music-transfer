@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { appOrigin, secureCookies } from "@/lib/config";
-import { defaultDirection, directions, parseDirection, type TransferDirection } from "@/lib/direction";
+import { directions, parseDirection, type TransferDirection, type TransferIntent } from "@/lib/direction";
 import { AppError } from "@/lib/errors";
 
 const spotifyAccounts = "https://accounts.spotify.com";
@@ -11,9 +11,15 @@ const callbackPath = "/api/spotify/callback";
 const sessionSeconds = 24 * 60 * 60;
 const readScopes = ["playlist-read-private", "playlist-read-collaborative"];
 const writeScope = "playlist-modify-private";
+const artistReadScope = "user-follow-read";
+const artistWriteScope = "user-follow-modify";
 
-function spotifyScopes(direction: TransferDirection): string[] {
-  return directions[direction].target === "spotify" ? [...readScopes, writeScope] : readScopes;
+function spotifyScopes(direction: TransferDirection, intent: TransferIntent): string[] {
+  const isTarget = directions[direction].target === "spotify";
+  if (intent === "artists") {
+    return [...readScopes, artistReadScope, ...(isTarget ? [artistWriteScope] : [])];
+  }
+  return isTarget ? [...readScopes, writeScope] : readScopes;
 }
 
 function grantedScopes(scope?: string): string[] {
@@ -34,6 +40,8 @@ interface SpotifySession {
   accessExpiresAt: number;
   sessionExpiresAt: number;
   canWrite?: boolean;
+  canReadArtists?: boolean;
+  canFollowArtists?: boolean;
 }
 
 function spotifyCredentials() {
@@ -92,7 +100,12 @@ export async function clearSpotifySession() {
 
 export async function getSpotifyConnection() {
   const session = await getSpotifySession();
-  return session ? { userId: session.userId, canWrite: session.canWrite === true } : null;
+  return session ? {
+    userId: session.userId,
+    canWrite: session.canWrite === true,
+    canReadArtists: session.canReadArtists === true,
+    canFollowArtists: session.canFollowArtists === true,
+  } : null;
 }
 
 export async function requireSpotifySession() {
@@ -101,16 +114,21 @@ export async function requireSpotifySession() {
   return session;
 }
 
-export async function startSpotifyAuthorization(direction: TransferDirection) {
+export async function startSpotifyAuthorization(direction: TransferDirection, intent: TransferIntent = "playlists") {
   const { clientId } = spotifyCredentials();
-  const state = `${randomBytes(32).toString("base64url")}.${direction}`;
+  const existing = await getSpotifySession();
+  const scopes = new Set(spotifyScopes(direction, intent));
+  if (existing?.canWrite) scopes.add(writeScope);
+  if (existing?.canReadArtists) scopes.add(artistReadScope);
+  if (existing?.canFollowArtists) scopes.add(artistWriteScope);
+  const state = `${randomBytes(32).toString("base64url")}.${direction}.${intent}`;
   (await cookies()).set(stateCookie, state, { ...cookieOptions(callbackPath), maxAge: 10 * 60 });
 
   const url = new URL("/authorize", spotifyAccounts);
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    scope: spotifyScopes(direction).join(" "),
+    scope: [...scopes].join(" "),
     redirect_uri: callbackUrl(),
     state,
   }).toString();
@@ -126,7 +144,11 @@ export async function consumeSpotifyState(state: string | null) {
   const expected = Buffer.from(storedState);
   const actual = Buffer.from(state);
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return;
-  return parseDirection(storedState.split(".")[1]) ?? defaultDirection;
+  const [, storedDirection, storedIntent] = storedState.split(".");
+  const direction = parseDirection(storedDirection);
+  if (!direction) return;
+  const intent: TransferIntent = storedIntent === "artists" ? "artists" : "playlists";
+  return { direction, intent };
 }
 
 async function requestSpotifyToken(params: URLSearchParams): Promise<SpotifyTokenResponse> {
@@ -162,14 +184,14 @@ async function requestSpotifyToken(params: URLSearchParams): Promise<SpotifyToke
   return token;
 }
 
-export async function exchangeSpotifyCode(code: string, direction: TransferDirection) {
+export async function exchangeSpotifyCode(code: string, direction: TransferDirection, intent: TransferIntent = "playlists") {
   const token = await requestSpotifyToken(new URLSearchParams({
     grant_type: "authorization_code",
     code,
     redirect_uri: callbackUrl(),
   }));
   const granted = grantedScopes(token.scope);
-  if (!spotifyScopes(direction).every((scope) => granted.includes(scope))) {
+  if (!spotifyScopes(direction, intent).every((scope) => granted.includes(scope))) {
     throw new AppError("Spotify gav inte den behörighet som överföringen kräver.", 403);
   }
   if (!token.refresh_token) throw new AppError("Spotify skickade ett oväntat svar vid anslutning.", 502);
@@ -181,13 +203,16 @@ export async function saveSpotifyConnection(
   userId: string,
 ) {
   const now = Date.now();
+  const scopes = grantedScopes(token.scope);
   await writeSpotifySession({
     userId,
     accessToken: token.access_token,
     refreshToken: token.refresh_token,
     accessExpiresAt: now + token.expires_in * 1000,
     sessionExpiresAt: now + sessionSeconds * 1000,
-    canWrite: grantedScopes(token.scope).includes(writeScope),
+    canWrite: scopes.includes(writeScope),
+    canReadArtists: scopes.includes(artistReadScope),
+    canFollowArtists: scopes.includes(artistWriteScope),
   });
 }
 
@@ -196,12 +221,15 @@ export async function refreshSpotifySession(session: SpotifySession) {
     grant_type: "refresh_token",
     refresh_token: session.refreshToken,
   }));
+  const scopes = token.scope === undefined ? undefined : grantedScopes(token.scope);
   const refreshed = {
     ...session,
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? session.refreshToken,
     accessExpiresAt: Date.now() + token.expires_in * 1000,
-    canWrite: token.scope === undefined ? session.canWrite : grantedScopes(token.scope).includes(writeScope),
+    canWrite: scopes ? scopes.includes(writeScope) : session.canWrite,
+    canReadArtists: scopes ? scopes.includes(artistReadScope) : session.canReadArtists,
+    canFollowArtists: scopes ? scopes.includes(artistWriteScope) : session.canFollowArtists,
   };
   await writeSpotifySession(refreshed);
   return refreshed;

@@ -1,6 +1,6 @@
 # MusicTransfer
 
-MusicTransfer kopierar låtreferenser mellan Spotify, Apple Music, SoundCloud och YouTube Music. Välj källa och mål, granska träffarna och lyssna på föreslagna versioner. När du klickar på **Kopiera** skapas en ny spellista i måltjänsten och låtarna läggs till i källans ordning. Appen läser källspellistan och skriver enbart till den nya spellistan.
+MusicTransfer kopierar spellistor och följda artister mellan Spotify, Apple Music, SoundCloud och YouTube Music. För spellistor väljer du källa och mål, granskar träffarna och lyssnar på föreslagna versioner. Källspellistan läses och valda låtreferenser läggs till i en ny spellista i källans ordning.
 
 ## Prova lokalt
 
@@ -24,6 +24,24 @@ Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att vis
 4. Aktivera YouTube Data API v3 i ett Google Cloud-projekt. Skapa en OAuth-klient för en webbapplikation och ange `YOUTUBE_CLIENT_ID` och `YOUTUBE_CLIENT_SECRET`. Registrera den exakta callback-adressen, till exempel `http://127.0.0.1:3000/api/youtube/callback` lokalt. Lägg till testkonton i Google OAuth-konfigurationen om appen är i testläge. Kontot behöver en YouTube-kanal. [Google OAuth för webbappar](https://developers.google.com/identity/protocols/oauth2/web-server) · [YouTube Data API](https://developers.google.com/youtube/v3)
 5. Ändra `MUSIC_TRANSFER_MODE` till `live`, starta om appen och öppna exakt den adress som anges i `APP_ORIGIN`. Med två eller fler konfigurerade tjänster går det att ansluta just det par du vill använda. Färre än två kompletta konfigurationer aktiverar demoläget. Håll `.env.local` och privata nyckelfiler utanför Git.
 6. När Spotify eller YouTube Music är mål begär appen rätt att skapa privata spellistor. Om tjänsten redan är ansluten med läsbehörighet väljer du knappen för skrivbehörighet i anslutningsvyn.
+
+## Överför följda artister
+
+1. Öppna **Följda artister** och välj källa och mål. I demoläget laddar **Prova artistöverföring** in en färdig lista. Med riktiga konton ansluter du båda tjänsterna och väljer **Förhandsgranska artister**.
+2. Granska profilerna. Namn som matchar sorteras först bland förslagen. För SoundCloud och YouTube Music väljer du målprofil manuellt. Om rätt profil saknas kan du söka i måltjänsten på samma rad. Profillänkar och märkning av befintliga följningar finns där leverantören lämnar ut informationen.
+3. Bekräfta valen för att lägga till följningar, prenumerationer eller artistfavoriter. Appen lämnar dina befintliga följningar på källan och målet i fred. Om en vald profil redan följs markeras den i resultatet och hoppas över vid skrivningen.
+4. Resultatet visar följda, redan följda, överhoppade och misslyckade rader. Apple Music rapporteras som **Begäran mottagen** när tjänsten accepterar en favorit asynkront. Vid paus kan du öppna samma länk i samma webbläsare med samma konton och fortsätta där överföringen stannade.
+
+| Tjänst | Källa | Mål |
+| --- | --- | --- |
+| Spotify | Följda artister | Följ artisten om din Spotify-app har API-behörighet |
+| SoundCloud | Följda profiler, även andra profiler än artister | Följ den valda profilen |
+| YouTube Music | YouTube-kanalprenumerationer | Prenumerera på den valda musikkanalen |
+| Apple Music | — | Lägg till katalogartisten som favorit |
+
+- Spotify kräver `user-follow-read` för följda artister och `user-follow-modify` för att lägga till dem. Vid avslag kan appen behöva stöd för artistföljning i sitt Spotify-kvotläge. [Spotify om behörigheter](https://developer.spotify.com/documentation/web-api/concepts/scopes) · [Spotifys migreringsguide](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
+- SoundClouds följningar är kopplade till användarprofiler. YouTube Data API använder kanalprenumerationer, även för musikinnehåll. [SoundCloud API](https://developers.soundcloud.com/docs/api/explorer/open-api) · [YouTube subscriptions](https://developers.google.com/youtube/v3/docs/subscriptions)
+- Apple Music-kopplingen kan skapa favoritbegäran för en katalogartist. En bibliotekartist är en separat resurs, och översikten över följda artister kan därför inte hämtas via appens Apple Music-integration. [Lägg till favorit i Apple Music](https://developer.apple.com/documentation/applemusicapi/add-resource-to-favorites)
 
 ## API och matchning
 
@@ -57,6 +75,6 @@ npm run build
 npm run test:demo
 ```
 
-GitHub Actions kör kontrollerna vid push och pull request. HTTP-testet provar alla tolv riktningar i demoläge, inklusive katalogval, delvis misslyckade kopieringar och återupptagning efter omstart.
+GitHub Actions kör kontrollerna vid push och pull request. HTTP-testet provar alla tolv spellisteriktningar och nio artistriktningar i demoläge, inklusive katalogval, delvis misslyckade överföringar och återupptagning efter omstart.
 
 Inloggning med riktiga konton, katalogåtkomst, samarbetsbehörighet, spellisteskrivning och resultatlänkar återstår att verifiera live. OAuth och Spotify-behörigheterna kontrollerades via Spotifys officiella GitHub-exempel och SDK. Apples anropsformat kontrollerades mot en arkiverad kopia av Apples API-referens. [Spotifys SDK](https://github.com/spotify/spotify-web-api-ts-sdk/blob/main/src/Scopes.ts) · [Arkiverad Apple-referens](https://github.com/He0xD4C0/PearMusic/tree/16cc6f429d99988723a8c82d6e8ccb6f7d83a9ce/docs/apple-music-api/applemusicapi)

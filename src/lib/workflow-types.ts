@@ -17,7 +17,13 @@ export interface SourceTrack {
 
 export interface SessionStatus {
   demo: boolean;
-  providers: Record<Provider, { available: boolean; connected: boolean; canWrite: boolean }>;
+  providers: Record<Provider, {
+    available: boolean;
+    connected: boolean;
+    canWrite: boolean;
+    artistCanRead: boolean;
+    artistCanFollow: boolean;
+  }>;
   spotifyConnected: boolean;
   spotifyCanWrite: boolean;
   appleConnected: boolean;

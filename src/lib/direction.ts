@@ -12,6 +12,25 @@ export type TransferDirection = {
 export const providerIds = Object.keys(providers) as Provider[];
 
 export const defaultDirection: TransferDirection = "spotify-to-apple";
+export const defaultArtistDirection: TransferDirection = "spotify-to-soundcloud";
+export type TransferIntent = "playlists" | "artists";
+
+export function parseTransferIntent(value: unknown): TransferIntent {
+  return value === "artists" ? "artists" : "playlists";
+}
+
+export const artistCapabilities: Record<Provider, { source: boolean; target: boolean }> = {
+  spotify: { source: true, target: true },
+  apple: { source: false, target: true },
+  soundcloud: { source: true, target: true },
+  youtube: { source: true, target: true },
+};
+
+export function supportsArtistDirection(direction: TransferDirection): boolean {
+  const { source, target } = directions[direction];
+  return artistCapabilities[source].source && artistCapabilities[target].target;
+}
+
 export const demoExamples: Record<Provider, string> = {
   spotify: "kvallsskiftet",
   apple: "studiofavoriter",

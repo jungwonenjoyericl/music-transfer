@@ -4,8 +4,10 @@ import { beforeEach, test } from "node:test";
 import {
   addApplePlaylistTracks,
   createApplePlaylist,
+  followAppleArtist,
   getApplePlaylists,
   readApplePlaylist,
+  searchAppleArtists,
   searchAppleTracks,
   verifyAppleMusicUserToken,
 } from "../src/lib/apple";
@@ -92,6 +94,49 @@ test("returns only an Apple Music clip and song link from the catalog response",
   assert.equal(withoutClip.previewUrl, undefined);
   assert.equal(withoutClip.providerUrl, undefined);
 });
+
+test("searches storefront catalog artists and restricts artist links to Apple hosts", async (context) => {
+  const fetch = context.mock.method(globalThis, "fetch", async () => Response.json({
+    results: { artists: { data: [
+      { id: "123", attributes: {
+        name: "Signe", url: "https://music.apple.com/se/artist/signe/123",
+        artwork: { url: "https://is1-ssl.mzstatic.com/image/thumb/Music/image/{w}x{h}bb.jpg" },
+      } },
+      { id: "124", attributes: { name: "Signe", url: "https://music.apple.com.example.com/artist" } },
+      { id: "r.library-only", attributes: { name: "Library artist" } },
+    ] } },
+  }));
+  assert.deepEqual(await searchAppleArtists("se", "Signe & band"), [
+    { id: "123", name: "Signe", url: "https://music.apple.com/se/artist/signe/123",
+      artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music/image/160x160bb.jpg" },
+    { id: "124", name: "Signe", url: undefined, artworkUrl: undefined },
+  ]);
+  const [input, options] = fetch.mock.calls[0].arguments;
+  const { pathname, searchParams } = new URL(String(input));
+  assert.equal(pathname, "/v1/catalog/se/search");
+  assert.equal(searchParams.get("term"), "Signe & band");
+  assert.equal(searchParams.get("types"), "artists");
+  assert.equal(new Headers(options?.headers).get("Music-User-Token"), null);
+});
+
+test("sends a bodyless request to favorite a catalog artist and accepts 202", async (context) => {
+  const fetch = context.mock.method(globalThis, "fetch", async () => new Response(null, { status: 202 }));
+
+  await followAppleArtist(fakeToken, "123");
+  const [input, options] = fetch.mock.calls[0].arguments;
+  const { pathname, searchParams } = new URL(String(input));
+  assert.equal(pathname, "/v1/me/favorites");
+  assert.deepEqual([...searchParams], [["ids[artists]", "123"]]);
+  assert.equal(options?.method, "POST");
+  assert.equal(options?.body, undefined);
+  const headers = new Headers(options?.headers);
+  assert.equal(headers.get("Music-User-Token"), fakeToken);
+  assert.match(headers.get("Authorization") ?? "", /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+
+  await assert.rejects(() => followAppleArtist(fakeToken, "r.library-only"), { status: 422 });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
 test("reads editable Apple library playlists and enriches songs without changing source order", async (context) => {
   const playlist = { id: "p.editable", type: "library-playlists", attributes: { name: "Studiofavoriter", canEdit: true } };
   const followed = { ...playlist, id: "p.followed", attributes: { name: "Följd spellista", canEdit: false } };

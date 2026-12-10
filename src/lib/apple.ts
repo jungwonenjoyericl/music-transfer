@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import { providerHttpsUrl } from "@/lib/provider-url";
 import { rateLimitRetryAt, WriteRejected } from "@/lib/transfer";
+import type { Artist } from "@/lib/artist-types";
 import type { Track } from "@/lib/types";
 import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
 
@@ -28,7 +29,13 @@ type AppleLibraryPlaylist = {
   attributes?: { name: string; canEdit?: boolean; description?: { standard?: string } };
 };
 
+type AppleArtist = {
+  id: string;
+  attributes?: { name?: string; url?: string; artwork?: { url?: string } };
+};
+
 type ApplePage<T> = { data?: T[]; next?: string };
+const catalogArtistId = /^\d+$/;
 
 export function getAppleDeveloperToken(origin?: string): string {
   const teamId = process.env.APPLE_MUSIC_TEAM_ID;
@@ -68,22 +75,21 @@ export function getAppleDeveloperToken(origin?: string): string {
 async function appleRequest(
   path: string,
   musicUserToken?: string,
-  body?: object,
-  addingTrack = false,
+  write?: { body?: object; invalidItemMessage?: string },
 ): Promise<Response> {
   const headers = new Headers({
     Authorization: `Bearer ${getAppleDeveloperToken()}`,
     Accept: "application/json",
   });
   if (musicUserToken) headers.set("Music-User-Token", musicUserToken);
-  if (body) headers.set("Content-Type", "application/json");
+  if (write?.body) headers.set("Content-Type", "application/json");
 
   let response: Response;
   try {
     response = await fetch(`${appleApi}${path}`, {
-      method: body ? "POST" : "GET",
+      method: write ? "POST" : "GET",
       headers,
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(write?.body ? { body: JSON.stringify(write.body) } : {}),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(15_000),
@@ -95,20 +101,20 @@ async function appleRequest(
   if (response.status === 401 || response.status === 403) {
     if (!musicUserToken) throw new AppError("Apple Music nekade katalogåtkomst. Kontrollera utvecklaruppgifterna för MusicKit.", 502);
     const message = "Apple Music nekade åtkomst. Anslut Apple Music igen och kontrollera att abonnemanget är aktivt.";
-    if (body) throw new WriteRejected(message, 403);
+    if (write) throw new WriteRejected(message, 403);
     throw new AppError(message, 403);
   }
   if (response.status === 429) {
     const message = "Apple Music begränsar antalet anrop just nu.";
-    if (body) throw new WriteRejected(message, 429, rateLimitRetryAt(response));
+    if (write) throw new WriteRejected(message, 429, rateLimitRetryAt(response));
     throw new AppError(`${message} Försök igen om en stund.`, 429);
   }
-  if (addingTrack && (response.status === 400 || response.status === 422)) {
-    throw new WriteRejected("Apple Music kunde inte lägga till den här låten.", 422);
+  if (write?.invalidItemMessage && (response.status === 400 || response.status === 422)) {
+    throw new WriteRejected(write.invalidItemMessage, 422);
   }
   if (response.status === 404) {
     const message = "Apple Music kunde inte hitta det begärda innehållet.";
-    if (body) throw new WriteRejected(message, 404);
+    if (write) throw new WriteRejected(message, 404);
     throw new AppError(message, 404);
   }
   if (!response.ok) {
@@ -177,9 +183,37 @@ function appleMusicUrl(value: string | undefined): string | undefined {
   return providerHttpsUrl(value, ["music.apple.com", "geo.music.apple.com"]);
 }
 
+export async function searchAppleArtists(storefront: string, query: string): Promise<Artist[]> {
+  const params = new URLSearchParams({ term: query, types: "artists", limit: "10" });
+  const response = await appleRequest(`/catalog/${encodeURIComponent(storefront)}/search?${params}`);
+  const payload = await appleJson<{ results?: { artists?: { data?: AppleArtist[] } } }>(response);
+  return (payload.results?.artists?.data ?? []).flatMap(({ id, attributes }) => {
+    const name = attributes?.name?.trim();
+    if (!name || !catalogArtistId.test(id)) return [];
+    const artworkUrl = attributes?.artwork?.url?.replaceAll("{w}", "160").replaceAll("{h}", "160");
+    return [{
+      id,
+      name,
+      url: appleMusicUrl(attributes?.url),
+      artworkUrl: providerHttpsUrl(artworkUrl, [
+        "is1-ssl.mzstatic.com", "is2-ssl.mzstatic.com", "is3-ssl.mzstatic.com",
+        "is4-ssl.mzstatic.com", "is5-ssl.mzstatic.com",
+      ]),
+    }];
+  });
+}
+
+export async function followAppleArtist(token: string, id: string): Promise<void> {
+  const invalidItemMessage = "Apple Music kunde inte lägga till den här artisten som favorit.";
+  if (!catalogArtistId.test(id)) throw new WriteRejected(invalidItemMessage, 422);
+  const query = new URLSearchParams({ "ids[artists]": id });
+  const response = await appleRequest(`/me/favorites?${query}`, token, { invalidItemMessage });
+  if (response.status !== 202) throw new AppError("Apple Music bekräftade inte favoritbegäran.", 502);
+}
+
 export async function createApplePlaylist(token: string, name: string): Promise<{ id: string; url?: string }> {
   const response = await appleRequest("/me/library/playlists", token, {
-    attributes: { name },
+    body: { attributes: { name } },
   });
   const payload = await appleJson<{ data?: { id: string; attributes?: { url?: string } }[] }>(response);
   const playlist = payload.data?.[0];
@@ -193,8 +227,9 @@ export async function createApplePlaylist(token: string, name: string): Promise<
 export async function addApplePlaylistTracks(token: string, playlistId: string, trackIds: string[]): Promise<void> {
   if (trackIds.length === 0) return;
   await appleRequest(`/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, token, {
-    data: trackIds.map((id) => ({ id, type: "songs" })),
-  }, true);
+    body: { data: trackIds.map((id) => ({ id, type: "songs" })) },
+    invalidItemMessage: "Apple Music kunde inte lägga till den här låten.",
+  });
 }
 
 async function* libraryPages<T>(path: string, token: string) {

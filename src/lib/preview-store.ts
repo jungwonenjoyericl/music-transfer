@@ -12,9 +12,9 @@ export interface PreviewOwner {
   account: string;
 }
 
-export interface StoredPreview {
-  data: PreviewResponse;
-  transfer?: TransferJob;
+export interface StoredPreview<Data = PreviewResponse, Job = TransferJob> {
+  data: Data;
+  transfer?: Job;
   revision: number;
 }
 
@@ -23,17 +23,20 @@ const transferLifetimeMs = 24 * 60 * 60 * 1000;
 const maxDraftPreviews = 250;
 const unavailable = () => new AppError("Förhandsgranskningen eller kopieringsstatusen är inte längre tillgänglig.", 409);
 
-export class PreviewStore {
+export class PreviewStore<
+  Data extends { previewId: string; direction: TransferDirection } = PreviewResponse,
+  Job = TransferJob,
+> {
   private readonly database: DatabaseSync;
 
-  constructor(filename: string) {
+  constructor(filename: string, private readonly table: "previews" | "artist_previews" = "previews") {
     mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     this.database = new DatabaseSync(filename);
     this.database.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
-      CREATE TABLE IF NOT EXISTS previews (
+      CREATE TABLE IF NOT EXISTS ${table} (
         id TEXT PRIMARY KEY NOT NULL,
         browser_id TEXT NOT NULL,
         account TEXT NOT NULL,
@@ -42,41 +45,41 @@ export class PreviewStore {
         revision INTEGER NOT NULL DEFAULT 0,
         expires_at INTEGER NOT NULL
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS preview_expiry ON previews (expires_at);
+      CREATE INDEX IF NOT EXISTS ${table === "previews" ? "preview_expiry" : "artist_preview_expiry"} ON ${table} (expires_at);
     `);
   }
 
-  create(data: Omit<PreviewResponse, "previewId">, browserId: string, account: string): PreviewResponse {
+  create(data: Omit<Data, "previewId">, browserId: string, account: string): Data {
     const now = Date.now();
-    this.database.prepare("DELETE FROM previews WHERE expires_at <= ?").run(now);
-    const count = this.database.prepare("SELECT COUNT(*) AS count FROM previews WHERE transfer IS NULL").get()?.count;
+    this.database.prepare(`DELETE FROM ${this.table} WHERE expires_at <= ?`).run(now);
+    const count = this.database.prepare(`SELECT COUNT(*) AS count FROM ${this.table} WHERE transfer IS NULL`).get()?.count;
     if (Number(count) >= maxDraftPreviews) {
       throw new AppError("För många förhandsgranskningar är aktiva. Försök igen om en stund.", 503);
     }
 
-    const preview = { ...data, previewId: randomUUID() };
+    const preview = { ...data, previewId: randomUUID() } as Data;
     this.database.prepare(`
-      INSERT INTO previews (id, browser_id, account, data, expires_at) VALUES (?, ?, ?, ?, ?)
+      INSERT INTO ${this.table} (id, browser_id, account, data, expires_at) VALUES (?, ?, ?, ?, ?)
     `).run(preview.previewId, browserId, account, JSON.stringify(preview), now + previewLifetimeMs);
     return preview;
   }
 
-  read(id: string, { browserId, account }: PreviewOwner): StoredPreview {
+  read(id: string, { browserId, account }: PreviewOwner): StoredPreview<Data, Job> {
     const row = browserId && this.database.prepare(`
-      SELECT data, transfer, revision FROM previews
+      SELECT data, transfer, revision FROM ${this.table}
       WHERE id = ? AND browser_id = ? AND account = ? AND expires_at > ?
     `).get(id, browserId, account, Date.now());
     if (!row) throw unavailable();
     return {
-      data: JSON.parse(row.data as string) as PreviewResponse,
-      transfer: row.transfer === null ? undefined : JSON.parse(row.transfer as string) as TransferJob,
+      data: JSON.parse(row.data as string) as Data,
+      transfer: row.transfer === null ? undefined : JSON.parse(row.transfer as string) as Job,
       revision: Number(row.revision),
     };
   }
 
   readDirection(id: string, browserId: string | undefined): TransferDirection {
     const row = browserId && this.database.prepare(`
-      SELECT json_extract(data, '$.direction') AS direction FROM previews
+      SELECT json_extract(data, '$.direction') AS direction FROM ${this.table}
       WHERE id = ? AND browser_id = ? AND expires_at > ?
     `).get(id, browserId, Date.now());
     const direction = parseDirection(row && row.direction);
@@ -84,13 +87,15 @@ export class PreviewStore {
     return direction;
   }
 
-  save(entry: StoredPreview, changes: { data?: PreviewResponse; transfer?: TransferJob }): StoredPreview | undefined {
+  save(
+    entry: StoredPreview<Data, Job>, changes: { data?: Data; transfer?: Job },
+  ): StoredPreview<Data, Job> | undefined {
     const now = Date.now();
     const updated = { ...entry, ...changes, revision: entry.revision + 1 };
     const expiry = now + (updated.transfer ? transferLifetimeMs : previewLifetimeMs);
     // Reserve each write with a compare-and-swap before calling the provider, even across Node processes.
     const result = this.database.prepare(`
-      UPDATE previews SET data = COALESCE(?, data), transfer = COALESCE(?, transfer),
+      UPDATE ${this.table} SET data = COALESCE(?, data), transfer = COALESCE(?, transfer),
         expires_at = ?, revision = revision + 1
       WHERE id = ? AND revision = ? AND expires_at > ?
     `).run(

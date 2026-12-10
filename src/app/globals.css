@@ -91,6 +91,37 @@ button:disabled { cursor: default; }
   gap: 9px;
   font: 760 22px/1 var(--display);
   letter-spacing: -0.035em;
+  text-decoration: none;
+}
+
+.workflow-tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #17111e;
+}
+.workflow-tabs a {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #daccea;
+  font-size: 12px;
+  font-weight: 780;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.workflow-tabs a:hover,
+.workflow-tabs a[aria-current="page"] {
+  border-color: #65487f;
+  background: #38264c;
+  color: #f1e4ff;
 }
 
 .wordmark-icon {
@@ -508,6 +539,86 @@ button:disabled { cursor: default; }
 .track-info strong { font-weight: 850; }
 .track-info span { margin-top: 2px; }
 .empty-review { padding-top: 13px; }
+
+.artist-hero { min-height: 270px; }
+.artist-hero h1 { margin-top: 12px; font-size: clamp(42px, 5vw, 68px); }
+.artist-steps ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.artist-provider-notes {
+  display: grid;
+  gap: 5px;
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.artist-provider-notes:empty { display: none; }
+.artist-provider-notes strong { color: var(--ink); }
+.artist-load { margin-top: 14px; }
+.artist-list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  justify-content: space-between;
+}
+.artist-list-tools .select-shell { flex: 1 1 165px; max-width: 260px; }
+.artist-list-filter.select-control { min-height: 34px; padding-left: 36px; }
+.artist-review .review-jump { margin-top: 9px; }
+.artist-list, .artist-candidates {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 10px 0 0;
+  list-style: none;
+}
+.artist-row {
+  min-width: 0;
+  padding: 11px 0 3px;
+  border-top: 1px solid var(--line);
+}
+.artist-row-header, .artist-candidate {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.artist-row-header { margin-bottom: 5px; }
+.artist-row-header > .artist-profile, .artist-candidate > .artist-profile { flex: 1 1 170px; }
+.artist-profile { display: flex; min-width: 0; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.artist-profile svg { flex: 0 0 auto; vertical-align: middle; }
+.artist-profile a, .artist-profile strong { font-weight: 790; }
+.artist-profile a { color: #e1caff; text-decoration-color: #7d539c; text-underline-offset: 3px; }
+.artist-avatar {
+  position: relative;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #553d70;
+  border-radius: 50%;
+  background: #332244;
+  color: #d3b0ff;
+}
+.artist-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.artist-avatar img[hidden] { display: none; }
+.artist-candidate {
+  padding: 7px 8px;
+  border: 1px solid #3b2e4a;
+  border-radius: 10px;
+  background: #211a2d;
+}
+.artist-candidate.selected { border-color: #8269a6; background: #30213f; }
+.artist-candidate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.artist-candidate .button { min-height: 34px; padding: 5px 8px; font-size: 12px; }
+.artist-row-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.artist-row-actions .text-button { display: inline-flex; align-items: center; gap: 4px; }
+.artist-catalog-search { margin-top: 9px; }
+.artist-note { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.artist-more { margin-top: 12px; }
 
 .match-badge {
   display: inline-flex;
