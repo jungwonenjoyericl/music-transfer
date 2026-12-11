@@ -5,10 +5,14 @@ import {
   addApplePlaylistTracks,
   createApplePlaylist,
   followAppleArtist,
+  getAppleLibraryAlbums,
   getApplePlaylists,
+  getAppleRecentlyPlayedTracks,
   readApplePlaylist,
   saveAppleLibraryTracks,
+  saveAppleLibraryAlbum,
   searchAppleArtists,
+  searchAppleAlbums,
   searchAppleTracks,
   verifyAppleMusicUserToken,
 } from "../src/lib/apple";
@@ -168,6 +172,50 @@ test("keeps an Apple library write unconfirmed when the verification read fails"
     status: 502,
     message: /tog emot begäran men låtarna kunde ännu inte bekräftas/,
   });
+});
+
+test("reads library albums, preserves catalog editions, and verifies the selected album after saving", async (context) => {
+  const album = { id: "l.collection", type: "library-albums", attributes: { name: "Stilla rum", artistName: "Signe Väst", trackCount: 7 } };
+  const fetch = context.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    const url = new URL(input);
+    const user = new Headers(options.headers).get("Music-User-Token");
+    switch (url.pathname) {
+      case "/v1/me/library/albums":
+        assert.equal(user, fakeToken);
+        return Response.json({ data: [album] });
+      case "/v1/catalog/se/search":
+        assert.equal(url.searchParams.get("types"), "albums");
+        return Response.json({ results: { albums: { data: [
+          { ...album, id: "123", type: "albums" },
+          { ...album, id: "456", type: "albums", attributes: { ...album.attributes, name: "Stilla rum (Deluxe)", trackCount: 10 } },
+        ] } } });
+      case "/v1/me/library":
+        assert.equal(options.method, "POST");
+        assert.equal(user, fakeToken);
+        assert.deepEqual([...url.searchParams], [["ids[albums]", "456"]]);
+        return new Response(null, { status: 202 });
+      case "/v1/catalog/se/albums":
+        assert.equal(user, fakeToken);
+        assert.equal(url.searchParams.get("relate"), "library");
+        assert.equal(url.searchParams.get("ids"), "456");
+        return Response.json({ data: [{ id: "456", relationships: { library: { data: [{ id: "l.deluxe", type: "library-albums" }] } } }] });
+      default: throw new Error(`Unexpected URL ${url.pathname}`);
+    }
+  });
+  assert.equal((await getAppleLibraryAlbums(fakeToken))[0].id, album.id);
+  assert.deepEqual((await searchAppleAlbums("se", "Stilla rum")).map(({ id, trackCount }) => [id, trackCount]), [["123", 7], ["456", 10]]);
+  await saveAppleLibraryAlbum(fakeToken, "se", "456");
+  assert.equal(fetch.mock.callCount(), 4);
+});
+
+test("reads Apple Music recent tracks in the order returned by the service", async (context) => {
+  const song = { id: "123", type: "songs", attributes: { name: "Stilla rum", artistName: "Signe Väst", isrc: "SEABC2600001" } };
+  context.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
+    assert.equal(input, `${api}/me/recent/played/tracks?limit=30`);
+    assert.equal(new Headers(options.headers).get("Music-User-Token"), fakeToken);
+    return Response.json({ data: [song, { ...song, id: "456" }, song] });
+  });
+  assert.deepEqual((await getAppleRecentlyPlayedTracks(fakeToken, "se")).map(({ track }) => track.id), ["123", "456", "123"]);
 });
 
 test("reads editable Apple library playlists and enriches songs without changing source order", async (context) => {

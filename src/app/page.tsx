@@ -20,6 +20,7 @@ import type { FormEvent } from "react";
 import { defaultDirection, demoExamples, directions, getDirection, isProvider, parseDirection, providerIds, providers, type Provider, type TransferDirection } from "@/lib/direction";
 import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
 import { savedSongsSourceId, supportsSavedSongsLibrary, type SavedSongsDestination } from "@/lib/saved-song-options";
+import { listeningSource, listeningSourceOptions } from "@/lib/listening-options";
 import type { Track } from "@/lib/types";
 import type { PreviewResponse, SessionStatus, SourcePlaylist, TransferProgress } from "@/lib/workflow-types";
 import { BatchPicker, BatchReview, BatchSummary, confirmTransfer, driveTransfer, transferStatusUrl, useBatchTransfer } from "./batch-transfer";
@@ -36,6 +37,7 @@ const oauthProviders = ["spotify", "soundcloud", "youtube"] as const;
 const oauthReturnKey = "musictransfer-oauth-return";
 const oauthReviewKey = "musictransfer-oauth-review";
 const savedSongsReturnKey = "musictransfer-saved-songs-return";
+const listeningReturnKey = "musictransfer-listening-return";
 const previewFallback = "Det gick inte att förhandsgranska spellistan. Försök igen.";
 
 function rememberTransfer(previewId?: string, reviewId?: string): void {
@@ -97,6 +99,10 @@ export default function MusicTransfer() {
   const canSaveToLibrary = supportsSavedSongsLibrary(target);
   const needsSavedRead = reviewingSavedSongs && sourceAccount?.savedSongsCanRead === false;
   const needsSavedWrite = reviewingSavedSongs && savedSongsDestination === "library" && targetAccount?.savedSongsCanSave === false;
+  const listening = listeningSource(playlistId);
+  const listeningOptions = listeningSourceOptions(source);
+  const needsListeningAccess = source === "spotify" && (listening?.intent === "recently-played"
+    ? sourceAccount?.canReadRecentTracks === false : listening?.intent === "top-tracks" && sourceAccount?.canReadTopTracks === false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,6 +134,14 @@ export default function MusicTransfer() {
             setPlaylistId(savedSongsSourceId);
             setSavedSongsDestination(sessionStorage.getItem(savedSongsReturnKey) === "library" ? "library" : "playlist");
             sessionStorage.removeItem(savedSongsReturnKey);
+            url.searchParams.delete("intent");
+          }
+          const returningIntent = url.searchParams.get("intent");
+          if (returningIntent === "recently-played" || returningIntent === "top-tracks") {
+            const previousListening = listeningSource(sessionStorage.getItem(listeningReturnKey));
+            setPlaylistId(previousListening?.intent === returningIntent ? previousListening.id
+              : returningIntent === "recently-played" ? "recently-played" : "top-tracks-medium");
+            sessionStorage.removeItem(listeningReturnKey);
             url.searchParams.delete("intent");
           }
           url.searchParams.delete(returningProvider);
@@ -233,7 +247,7 @@ export default function MusicTransfer() {
     if (transferEnded) document.getElementById("result-title")?.focus();
   }, [transferEnded]);
 
-  async function connect(provider: Provider, intent?: "saved-songs") {
+  async function connect(provider: Provider, intent?: "saved-songs" | "recently-played" | "top-tracks") {
     if (!session?.providers[provider].available || busy) return;
     setConnectionError("");
     setConnecting(provider);
@@ -246,7 +260,8 @@ export default function MusicTransfer() {
       const params = new URLSearchParams({ direction });
       if (intent) {
         params.set("intent", intent);
-        sessionStorage.setItem(savedSongsReturnKey, savedSongsDestination);
+        if (intent === "saved-songs") sessionStorage.setItem(savedSongsReturnKey, savedSongsDestination);
+        else sessionStorage.setItem(listeningReturnKey, playlistId);
       }
       window.location.assign(new URL(`/api/${provider}/connect?${params}`, window.location.origin).href);
       return;
@@ -359,7 +374,7 @@ export default function MusicTransfer() {
 
   function submitPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (ready && playlistId && !busy && !needsSavedRead && !needsSavedWrite) void loadPreview({ playlistId });
+    if (ready && playlistId && !busy && !needsSavedRead && !needsSavedWrite && !needsListeningAccess) void loadPreview({ playlistId });
   }
 
   function selectCandidate(position: number, trackId: string | null) {
@@ -434,7 +449,7 @@ export default function MusicTransfer() {
     rememberTransfer(id);
   }
 
-  const selectedPlaylist = reviewingSavedSongs ? savedSongs : playlists?.find((playlist) => playlist.id === playlistId);
+  const selectedPlaylist: SourcePlaylist | undefined = reviewingSavedSongs ? savedSongs : listening ?? playlists?.find((playlist) => playlist.id === playlistId);
   const playlistDetails = selectedPlaylist
     ? [selectedPlaylist.owner, typeof selectedPlaylist.trackCount === "number" ? `${selectedPlaylist.trackCount} låtar` : undefined].filter(Boolean).join(" · ")
     : "";
@@ -621,7 +636,7 @@ export default function MusicTransfer() {
                       className="select-control"
                       aria-label={`${sourceName}-spellista`}
                       value={playlistId}
-                      disabled={!ready || !playlists?.length && !savedSongs || busy}
+                      disabled={!ready || (!playlists?.length && !savedSongs && listeningOptions.length === 0) || busy}
                       onChange={(event) => {
                         setPlaylistId(event.target.value);
                         setSavedSongsDestination("playlist");
@@ -629,14 +644,17 @@ export default function MusicTransfer() {
                       }}
                     >
                       <option value="">
-                        {needsWrite ? `Ge ${targetName} skrivbehörighet först` : !ready ? "Anslut båda tjänsterna först" : playlistError ? "Det gick inte att hämta spellistor" : !playlists ? "Hämtar spellistor…" : playlists.length === 0 && !savedSongs ? "Inga spellistor att visa" : `Välj innehåll från ${sourceName}`}
+                        {needsWrite ? `Ge ${targetName} skrivbehörighet först` : !ready ? "Anslut båda tjänsterna först" : `Välj innehåll från ${sourceName}`}
                       </option>
                       {playlists?.map((playlist) => <option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}
                       {savedSongs && <option value={savedSongs.id}>{savedSongs.name}</option>}
+                      {listeningOptions.length > 0 && <optgroup label="Lyssningsaktivitet">
+                        {listeningOptions.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
+                      </optgroup>}
                     </select>
                     <ChevronDown size={17} aria-hidden="true" className="select-chevron" />
                   </div>
-                  <button className="button button-dark" type="submit" disabled={!ready || !playlistId || busy || needsSavedRead || needsSavedWrite}>
+                  <button className="button button-dark" type="submit" disabled={!ready || !playlistId || busy || needsSavedRead || needsSavedWrite || needsListeningAccess}>
                     {previewBusy ? <>Söker låtträffar <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Förhandsgranska <ArrowRight size={17} aria-hidden="true" /></>}
                   </button>
                 </form>
@@ -658,6 +676,11 @@ export default function MusicTransfer() {
                 {(needsSavedRead || needsSavedWrite) && (
                   <button className={`button button-outline ${batchStyles.extra}`} type="button" disabled={busy} onClick={() => void connect("spotify", "saved-songs")}>
                     {needsSavedRead ? "Ge Spotify läsbehörighet för gillade låtar" : "Ge Spotify behörighet att spara låtar"}
+                  </button>
+                )}
+                {needsListeningAccess && listening && (
+                  <button className={`button button-outline ${batchStyles.extra}`} type="button" disabled={busy} onClick={() => void connect("spotify", listening.intent)}>
+                    {listening.intent === "recently-played" ? "Ge Spotify läsbehörighet för nyligen spelade låtar" : "Ge Spotify läsbehörighet för topplåtar"}
                   </button>
                 )}
                 {targetReady && !(reviewingSavedSongs && savedSongsDestination === "library") && (

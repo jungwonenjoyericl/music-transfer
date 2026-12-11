@@ -4,6 +4,8 @@ import { readDemoPlaylist } from "@/lib/demo";
 import { annotateExistingRows, getDestination } from "@/lib/destination";
 import { defaultDirection, directions, parseDirection } from "@/lib/direction";
 import { AppError, errorResponse, jsonResponse, readJson } from "@/lib/errors";
+import { listeningSource } from "@/lib/listening-options";
+import { readListeningSource } from "@/lib/listening";
 import { generatePreviewRows } from "@/lib/preview";
 import { assertPreviewAccess } from "@/lib/preview-access";
 import { previewStore } from "@/lib/preview-store";
@@ -51,6 +53,7 @@ export async function POST(request: Request) {
       ...(mode === "library" && { savedSongsDestination: "library" as const }),
     };
     assertPreviewAccess(session, { ...options, playlist: { id: typeof playlistId === "string" ? playlistId : "csv-import" } });
+    const listening = listeningSource(playlistId);
 
     let source: { playlist: SourcePlaylist; tracks: SourceTrack[] };
     if (typeof csv === "string") {
@@ -60,6 +63,8 @@ export async function POST(request: Request) {
     } else if (playlistId === savedSongsSourceId) {
       source = await readSavedSongs(direction, session);
       if (mode !== "library") source.playlist.name = savedSongsPlaylistName;
+    } else if (listening) {
+      source = await readListeningSource(listening.id, direction, session);
     } else {
       const id = String(playlistId);
       source = session.demo ? readDemoPlaylist(id, direction) : await providerAdapter(directions[direction].source, session).read(id);

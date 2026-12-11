@@ -31,6 +31,8 @@ export interface SessionStatus {
     artistCanFollow: boolean;
     savedSongsCanRead: boolean;
     savedSongsCanSave: boolean;
+    canReadRecentTracks: boolean;
+    canReadTopTracks: boolean;
   }>;
   spotifyConnected: boolean;
   spotifyCanWrite: boolean;

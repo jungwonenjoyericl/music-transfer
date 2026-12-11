@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import { providerHttpsUrl } from "@/lib/provider-url";
 import { rateLimitRetryAt, WriteRejected } from "@/lib/transfer";
+import type { Album } from "@/lib/album-types";
 import type { Artist } from "@/lib/artist-types";
 import type { Track } from "@/lib/types";
 import type { SourcePlaylist, SourceTrack } from "@/lib/workflow-types";
@@ -33,6 +34,12 @@ type AppleLibraryPlaylist = {
 type AppleArtist = {
   id: string;
   attributes?: { name?: string; url?: string; artwork?: { url?: string } };
+};
+
+type AppleAlbum = {
+  id: string;
+  type: string;
+  attributes?: { name?: string; artistName?: string; trackCount?: number; releaseDate?: string; url?: string; artwork?: { url?: string } };
 };
 
 type ApplePage<T> = { data?: T[]; next?: string };
@@ -234,31 +241,39 @@ export async function addApplePlaylistTracks(token: string, playlistId: string, 
 }
 
 export async function saveAppleLibraryTracks(token: string, storefront: string, trackIds: string[]): Promise<void> {
+  return saveAppleLibraryResources(token, storefront, "songs", trackIds);
+}
+
+export async function saveAppleLibraryAlbum(token: string, storefront: string, albumId: string): Promise<void> {
+  return saveAppleLibraryResources(token, storefront, "albums", [albumId]);
+}
+
+async function saveAppleLibraryResources(token: string, storefront: string, resource: "songs" | "albums", trackIds: string[]) {
   const ids = [...new Set(trackIds)];
   if (!ids.length) return;
-  const invalidItemMessage = "Apple Music kunde inte lägga till den här låten i biblioteket.";
+  const invalidItemMessage = `Apple Music kunde inte lägga till ${resource === "songs" ? "den här låten" : "det här albumet"} i biblioteket.`;
   if (ids.some((id) => !/^\d+$/.test(id))) throw new WriteRejected(invalidItemMessage, 422);
 
-  const input = new URLSearchParams({ "ids[songs]": ids.join(",") });
+  const input = new URLSearchParams({ [`ids[${resource}]`]: ids.join(",") });
   const accepted = await appleRequest(`/me/library?${input}`, token, { invalidItemMessage });
   if (accepted.status !== 202) throw new AppError("Apple Music bekräftade inte biblioteksbegäran.", 502);
 
-  // An accepted request can silently omit songs or take time to appear in the library.
+  // An accepted request can omit resources or take time to appear in the library.
   const query = new URLSearchParams({ ids: ids.join(","), relate: "library" });
-  const path = `/catalog/${encodeURIComponent(storefront)}/songs?${query}`;
+  const path = `/catalog/${encodeURIComponent(storefront)}/${resource}?${query}`;
   for (const delay of [0, 500, 1000]) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     try {
       const { data } = await appleJson<ApplePage<AppleSong>>(await appleRequest(path, token));
       const saved = new Set((data ?? []).filter(({ relationships }) =>
-        relationships?.library?.data?.some(({ id, type }) => Boolean(id) && type === "library-songs"),
+        relationships?.library?.data?.some(({ id, type }) => Boolean(id) && type === `library-${resource}`),
       ).map(({ id }) => id));
       if (ids.every((id) => saved.has(id))) return;
     } catch (error) {
       if (!(error instanceof AppError) || error.status !== 404) break;
     }
   }
-  throw new AppError("Apple Music tog emot begäran men låtarna kunde ännu inte bekräftas i biblioteket.", 502);
+  throw new AppError(`Apple Music tog emot begäran men ${resource === "songs" ? "låtarna" : "albumet"} kunde ännu inte bekräftas i biblioteket.`, 502);
 }
 
 async function* libraryPages<T>(path: string, token: string) {
@@ -334,6 +349,60 @@ export async function getAppleLibraryTracks(token: string, storefront: string): 
   const entries: (AppleSong | null)[] = [];
   for await (const page of libraryPages<AppleSong | null>("/me/library/songs", token)) entries.push(...page);
   return toSourceTracks(entries, storefront);
+}
+
+export async function getAppleRecentlyPlayedTracks(token: string, storefront: string): Promise<SourceTrack[]> {
+  const { data } = await appleJson<ApplePage<AppleSong | null>>(await appleRequest("/me/recent/played/tracks?limit=30", token));
+  if (!Array.isArray(data)) throw new AppError("Apple Music skickade ett oväntat svar för nyligen spelade låtar.", 502);
+  return toSourceTracks(data, storefront);
+}
+
+function appleAlbum(resource?: AppleAlbum): Album | undefined {
+  if (!resource) return;
+  const { id, type, attributes } = resource;
+  if (!attributes?.name?.trim() || !attributes.artistName?.trim()) return;
+  if (type !== "library-albums" && (type !== "albums" || !/^\d+$/.test(id))) return;
+  return {
+    id, title: attributes.name, artist: attributes.artistName, trackCount: attributes.trackCount, releaseDate: attributes.releaseDate,
+    url: appleMusicUrl(attributes.url),
+    artworkUrl: providerHttpsUrl(attributes.artwork?.url?.replaceAll("{w}", "160").replaceAll("{h}", "160"), [
+      "is1-ssl.mzstatic.com", "is2-ssl.mzstatic.com", "is3-ssl.mzstatic.com", "is4-ssl.mzstatic.com", "is5-ssl.mzstatic.com",
+    ]),
+  };
+}
+
+export async function getAppleLibraryAlbums(token: string): Promise<Album[]> {
+  const albums: Album[] = [];
+  for await (const page of libraryPages<AppleAlbum>("/me/library/albums", token)) {
+    albums.push(...page.flatMap((album) => appleAlbum(album) ?? []));
+  }
+  return albums;
+}
+
+function libraryAlbumPath(id: string) {
+  if (!/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(id)) throw new AppError("Välj ett giltigt Apple Music-album.");
+  return `/me/library/albums/${encodeURIComponent(id)}`;
+}
+
+export async function getAppleLibraryAlbum(id: string, token: string): Promise<Album> {
+  const { data } = await appleJson<ApplePage<AppleAlbum>>(await appleRequest(libraryAlbumPath(id), token));
+  const album = appleAlbum(data?.find((item) => item.id === id && item.type === "library-albums"));
+  if (!album) throw new AppError("Albumet finns inte i ditt Apple Music-bibliotek.", 404);
+  return album;
+}
+
+export async function readAppleAlbumTracks(id: string, token: string, storefront: string): Promise<SourceTrack[]> {
+  const tracks: (AppleSong | null)[] = [];
+  for await (const page of libraryPages<AppleSong | null>(`${libraryAlbumPath(id)}/tracks`, token)) tracks.push(...page);
+  return toSourceTracks(tracks, storefront);
+}
+
+export async function searchAppleAlbums(storefront: string, query: string): Promise<Album[]> {
+  const params = new URLSearchParams({ term: query, types: "albums", limit: "10" });
+  const { results } = await appleJson<{ results?: { albums?: ApplePage<AppleAlbum> } }>(
+    await appleRequest(`/catalog/${encodeURIComponent(storefront)}/search?${params}`),
+  );
+  return results?.albums?.data?.flatMap((resource) => appleAlbum(resource) ?? []) ?? [];
 }
 
 export async function readApplePlaylist(playlistId: string, token: string, storefront: string) {

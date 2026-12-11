@@ -23,6 +23,12 @@ Klicka på **Förhandsgranska** och använd **Osäkra och saknade** för att vis
 - **Gillade låtar** läser Spotifys sparade låtar och SoundClouds gillningar. Apple Music visar **Bibliotekslåtar** och YouTube Music visar **Gillade musikvideor** via YouTube Data API. Du kan spara i biblioteket på Spotify, Apple Music och SoundCloud, eller välja en spellista. YouTube Music använder en spellista med namnet **Liked Songs** när du skapar en ny. Spotify kan behöva ny åtkomst till biblioteket. Apple Music räknar en låt som sparad först när biblioteket bekräftar den.
 - **Historik** visar upp till 100 sparade spellistekopieringar från samma webbläsare och anslutna konton. Välj **Visa resultat** för att granska eller återuppta kopieringen. När ett jobb är avslutat öppnar **Granska och försök igen** en ny granskning av överhoppade och misslyckade låtar. Godkända omförsök återanvänder målspellistan.
 
+## Sparade album och lyssningsaktivitet
+
+- Öppna **Album** och välj Spotify eller Apple Music som källa. Mellan de två tjänsterna granskar du albumtitel, artist, utgivningsår och låtantal och väljer själv vilken utgåva som ska sparas i målbiblioteket. Prova **Stilla rum** i demoläget för att jämföra standard- och deluxeutgåvan. Apple Music kan behöva tid för att bekräfta att albumet har sparats. [Spotifys sparade album](https://developer.spotify.com/documentation/web-api/reference/get-users-saved-albums) · [Apple Music-biblioteket](https://developer.apple.com/documentation/applemusicapi/add-a-resource-to-a-library)
+- Med SoundCloud eller YouTube Music som mål öppnas den vanliga låtgranskningen. Godkända albumspår kopieras till en ny spellista i albumets ordning.
+- Under **Spellistor** finns **Nyligen spelade** för Spotify och Apple Music samt **Topplåtar** för tre Spotify-perioder. Granska träffarna och välj en målspellista eller exportera samma lista som CSV. Spotify kan be om ny behörighet för den valda lyssningslistan. [Nyligen spelade på Spotify](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) · [Topplåtar på Spotify](https://developer.spotify.com/documentation/web-api/reference/get-users-top-artists-and-tracks) · [Nyligen spelade på Apple Music](https://developer.apple.com/documentation/applemusicapi/get-v1-me-recent-played-tracks)
+
 ## Importera och exportera CSV
 
 Välj och anslut måltjänsten och klicka på **Importera CSV** för att söka efter låtar från en fil. **Hämta CSV-exempel** ger två låtar som går att matcha i demoläget. Granska träffarna och välj vilka låtar du vill kopiera.

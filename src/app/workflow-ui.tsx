@@ -4,7 +4,7 @@ import { ArrowRight, AudioLines, Check, CirclePlay, Cloud, Disc3, Headphones, Hi
 import { directions, type Provider, type TransferDirection } from "@/lib/direction";
 import type { SourcePlaylist } from "@/lib/workflow-types";
 
-export function WorkflowHeader({ active, demo }: { active: "playlists" | "artists" | "history" | "sync"; demo?: boolean }) {
+export function WorkflowHeader({ active, demo }: { active: "playlists" | "albums" | "artists" | "history" | "sync"; demo?: boolean }) {
   return (
     <header className="topbar">
       <div className="shell topbar-inner">
@@ -14,6 +14,7 @@ export function WorkflowHeader({ active, demo }: { active: "playlists" | "artist
         </Link>
         <nav className="workflow-tabs" aria-label="Typ av överföring">
           <Link href="/" aria-current={active === "playlists" ? "page" : undefined}><ListMusic size={15} aria-hidden="true" /> Spellistor</Link>
+          <Link href="/albums" aria-current={active === "albums" ? "page" : undefined}><Disc3 size={15} aria-hidden="true" /> Album</Link>
           <Link href="/artists" aria-current={active === "artists" ? "page" : undefined}><UsersRound size={15} aria-hidden="true" /> Följda artister</Link>
           <Link href="/history" aria-current={active === "history" ? "page" : undefined}><History size={15} aria-hidden="true" /> Historik</Link>
           <Link href="/sync" aria-current={active === "sync" ? "page" : undefined}><RefreshCw size={15} aria-hidden="true" /> Synk</Link>

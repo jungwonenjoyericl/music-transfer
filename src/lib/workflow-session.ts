@@ -42,6 +42,8 @@ function demoStatus(connected: Set<string>): SessionStatus {
       artistCanFollow: active && artistCapabilities[id].target,
       savedSongsCanRead: active,
       savedSongsCanSave: active && supportsSavedSongsLibrary(id),
+      canReadRecentTracks: active && (id === "spotify" || id === "apple"),
+      canReadTopTracks: active && id === "spotify",
     }];
   });
   return status(true, Object.fromEntries(entries) as SessionStatus["providers"]);
@@ -96,6 +98,8 @@ export async function sessionStatus(): Promise<SessionStatus> {
       canWrite: Boolean(connection && (!("canWrite" in connection) || connection.canWrite === true)),
       ...artistAccess(id, connections),
       ...savedSongsAccess(id, connections),
+      canReadRecentTracks: id === "apple" ? Boolean(connection) : id === "spotify" && connections.spotify?.canReadRecentTracks === true,
+      canReadTopTracks: id === "spotify" && connections.spotify?.canReadTopTracks === true,
     }];
   });
   return status(false, Object.fromEntries(entries) as SessionStatus["providers"]);

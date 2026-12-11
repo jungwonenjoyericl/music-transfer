@@ -16,6 +16,8 @@ const artistReadScope = "user-follow-read";
 const artistWriteScope = "user-follow-modify";
 const savedReadScope = "user-library-read";
 const savedWriteScope = "user-library-modify";
+const recentScope = "user-read-recently-played";
+const topScope = "user-top-read";
 
 function spotifyScopes(direction: TransferDirection, intent: TransferIntent): string[] {
   const isTarget = directions[direction].target === "spotify";
@@ -25,6 +27,9 @@ function spotifyScopes(direction: TransferDirection, intent: TransferIntent): st
   if (intent === "saved-songs") {
     return isTarget ? [...readScopes, writeScope, savedWriteScope] : [...readScopes, savedReadScope];
   }
+  if (intent === "albums") return isTarget ? [...readScopes, savedWriteScope] : [...readScopes, savedReadScope];
+  if (!isTarget && intent === "recently-played") return [...readScopes, recentScope];
+  if (!isTarget && intent === "top-tracks") return [...readScopes, topScope];
   return isTarget ? [...readScopes, writeScope] : readScopes;
 }
 
@@ -50,6 +55,8 @@ interface SpotifySession {
   canFollowArtists?: boolean;
   canReadSavedSongs?: boolean;
   canSaveSongs?: boolean;
+  canReadRecentTracks?: boolean;
+  canReadTopTracks?: boolean;
 }
 
 function spotifyCredentials() {
@@ -117,6 +124,8 @@ export async function getSpotifyConnection() {
     canFollowArtists: session.canFollowArtists === true,
     canReadSavedSongs: session.canReadSavedSongs === true,
     canSaveSongs: session.canSaveSongs === true,
+    canReadRecentTracks: session.canReadRecentTracks === true,
+    canReadTopTracks: session.canReadTopTracks === true,
   } : null;
 }
 
@@ -135,6 +144,8 @@ export async function startSpotifyAuthorization(direction: TransferDirection, in
   if (existing?.canFollowArtists) scopes.add(artistWriteScope);
   if (existing?.canReadSavedSongs) scopes.add(savedReadScope);
   if (existing?.canSaveSongs) scopes.add(savedWriteScope);
+  if (existing?.canReadRecentTracks) scopes.add(recentScope);
+  if (existing?.canReadTopTracks) scopes.add(topScope);
   const state = `${randomBytes(32).toString("base64url")}.${direction}.${intent}`;
   (await cookies()).set(stateCookie, state, { ...cookieOptions(callbackPath), maxAge: 10 * 60 });
 
@@ -229,6 +240,8 @@ export async function saveSpotifyConnection(
     canFollowArtists: scopes.includes(artistWriteScope),
     canReadSavedSongs: scopes.includes(savedReadScope),
     canSaveSongs: scopes.includes(savedWriteScope),
+    canReadRecentTracks: scopes.includes(recentScope),
+    canReadTopTracks: scopes.includes(topScope),
   });
 }
 
@@ -252,6 +265,8 @@ export async function refreshSpotifySession(session: SpotifySession) {
       canFollowArtists: scopes ? scopes.includes(artistWriteScope) : session.canFollowArtists,
       canReadSavedSongs: scopes ? scopes.includes(savedReadScope) : session.canReadSavedSongs,
       canSaveSongs: scopes ? scopes.includes(savedWriteScope) : session.canSaveSongs,
+      canReadRecentTracks: scopes ? scopes.includes(recentScope) : session.canReadRecentTracks,
+      canReadTopTracks: scopes ? scopes.includes(topScope) : session.canReadTopTracks,
     };
     await writeSpotifySession(refreshed);
     return refreshed;

@@ -11,9 +11,9 @@ type OAuthStatus = "connected" | "denied" | "error";
 type AuthorizationState = { direction: TransferDirection; intent?: TransferIntent };
 
 function redirectHome(provider: OAuthProvider, status?: OAuthStatus, direction = defaultDirection, intent: TransferIntent = "playlists") {
-  const url = new URL(intent === "artists" ? "/artists" : "/", appOrigin());
+  const url = new URL(intent === "artists" ? "/artists" : intent === "albums" ? "/albums" : "/", appOrigin());
   if (status) url.searchParams.set(provider, status);
-  if (direction !== defaultDirection || intent === "artists") url.searchParams.set("direction", direction);
+  if (direction !== defaultDirection || intent === "artists" || intent === "albums") url.searchParams.set("direction", direction);
   if (intent !== "playlists") url.searchParams.set("intent", intent);
   return NextResponse.redirect(url, { headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }

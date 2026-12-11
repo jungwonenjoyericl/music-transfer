@@ -29,9 +29,10 @@ export class PreviewStore<
 > {
   private readonly database: DatabaseSync;
 
-  constructor(filename: string, private readonly table: "previews" | "artist_previews" = "previews") {
+  constructor(filename: string, private readonly table: "previews" | "artist_previews" | "album_previews" = "previews") {
     mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     this.database = new DatabaseSync(filename);
+    const expiryIndex = { previews: "preview_expiry", artist_previews: "artist_preview_expiry", album_previews: "album_preview_expiry" }[table];
     this.database.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
@@ -45,7 +46,7 @@ export class PreviewStore<
         revision INTEGER NOT NULL DEFAULT 0,
         expires_at INTEGER NOT NULL
       ) STRICT;
-      CREATE INDEX IF NOT EXISTS ${table === "previews" ? "preview_expiry" : "artist_preview_expiry"} ON ${table} (expires_at);
+      CREATE INDEX IF NOT EXISTS ${expiryIndex} ON ${table} (expires_at);
     `);
   }
 

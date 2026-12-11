@@ -1,6 +1,8 @@
 import { demoExamples, directions, type Provider, type TransferDirection } from "./direction";
+import type { Album } from "./album-types";
 import { AppError } from "./errors";
 import { normalizeText } from "./matching";
+import type { ListeningSourceId } from "./listening-options";
 import type { LookupTarget } from "./preview";
 import { savedSongsSource } from "./saved-song-options";
 import { WriteRejected, type TransferTarget } from "./transfer";
@@ -136,6 +138,37 @@ export function readDemoSavedSongs(source: Provider) {
     track: { ...tracks[position], id: `${source}-${tracks[position].id}` },
   }));
   return { playlist: { ...savedSongsSource(source), trackCount: entries.length }, tracks: entries };
+}
+
+const listeningPositions: Record<ListeningSourceId, number[]> = {
+  "recently-played": [4, 3, 0, 4, 2, 8],
+  "top-tracks-short": [3, 2, 0, 4],
+  "top-tracks-medium": [1, 4, 2, 0, 3],
+  "top-tracks-long": [2, 1, 4, 0, 7, 3],
+};
+
+export function readDemoListeningTracks(id: ListeningSourceId, source: Provider) {
+  return listeningPositions[id].map((position) => ({ track: { ...tracks[position], id: `${source}-${tracks[position].id}` } }));
+}
+
+const demoAlbums = [
+  { id: "stilla-rum", title: "Stilla rum", artist: "Signe Väst", releaseDate: "2022", positions: [0, 11] },
+  { id: "stilla-rum-deluxe", title: "Stilla rum (Deluxe)", artist: "Signe Väst", releaseDate: "2024", positions: [0, 11, 3] },
+  { id: "over-taken", title: "Över taken", artist: "Mira Norr", releaseDate: "2023", positions: [1, 6] },
+];
+
+export function demoLibraryAlbums(provider: Provider, catalog = false): Album[] {
+  return demoAlbums.flatMap(({ id, title, artist, releaseDate, positions }) =>
+    catalog || id !== "stilla-rum-deluxe"
+      ? [{ id: `${provider}-${id}`, title, artist, releaseDate, trackCount: positions.length }]
+      : [],
+  );
+}
+
+export function readDemoAlbumTracks(album: Album, provider: Provider): SourceTrack[] {
+  const entry = demoAlbums.find(({ id }) => album.id === `${provider}-${id}`);
+  if (!entry) throw new AppError("Albumet finns inte i demobiblioteket.", 404);
+  return entry.positions.map((position) => ({ track: { ...tracks[position], id: `${provider}-${tracks[position].id}` } }));
 }
 
 export function demoLookupTarget(direction: TransferDirection): LookupTarget {

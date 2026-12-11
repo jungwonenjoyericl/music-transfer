@@ -1,5 +1,7 @@
 import { AppError } from "@/lib/errors";
 import type { Artist } from "@/lib/artist-types";
+import type { Album } from "@/lib/album-types";
+import type { TopTrackRange } from "@/lib/listening-options";
 import {
   clearSpotifySession,
   refreshSpotifySession,
@@ -15,6 +17,7 @@ const spotifyApi = "https://api.spotify.com";
 const playlistsPath = "/v1/me/playlists";
 const followingPath = "/v1/me/following";
 const savedTracksPath = "/v1/me/tracks";
+const savedAlbumsPath = "/v1/me/albums";
 const spotifyId = /^[a-z\d]{22}$/i;
 
 interface SpotifyPage<T> {
@@ -54,6 +57,15 @@ interface SpotifyPlaylistItemData {
   track?: SpotifyItemData | null;
 }
 
+interface SpotifyAlbumData {
+  id?: string;
+  name?: string;
+  artists?: { name?: string }[];
+  release_date?: string;
+  total_tracks?: number;
+  images?: { url?: string }[];
+}
+
 interface SpotifyArtistData {
   id?: string;
   name?: string;
@@ -61,7 +73,7 @@ interface SpotifyArtistData {
 }
 
 type SpotifyWrite = { method: "POST"; body: object } | { method: "PUT"; permission: "artists" | "savedSongs"; body?: object };
-type SpotifyReadPermission = "artists" | "savedSongs";
+type SpotifyReadPermission = "artists" | "savedSongs" | "recentlyPlayed" | "topTracks";
 
 function spotifyUrl(path: string, search: Record<string, string> = {}) {
   const url = new URL(path, spotifyApi);
@@ -134,7 +146,13 @@ async function createSpotifyClient() {
       throw new AppError("Anslut Spotify igen och godkänn att appen får läsa vilka artister du följer.", 403);
     }
     if (reads === "savedSongs" && !session.canReadSavedSongs) {
-      throw new AppError("Anslut Spotify igen och godkänn att appen får läsa dina gillade låtar.", 403);
+      throw new AppError("Anslut Spotify igen och godkänn att appen får läsa ditt bibliotek.", 403);
+    }
+    if (reads === "recentlyPlayed" && !session.canReadRecentTracks) {
+      throw new AppError("Anslut Spotify igen och godkänn att appen får läsa nyligen spelade låtar.", 403);
+    }
+    if (reads === "topTracks" && !session.canReadTopTracks) {
+      throw new AppError("Anslut Spotify igen och godkänn att appen får läsa dina topplåtar.", 403);
     }
     if (write?.method === "POST" && !session.canWrite) {
       throw new WriteRejected("Anslut Spotify igen och godkänn att appen får skapa privata spellistor.", 403);
@@ -143,7 +161,7 @@ async function createSpotifyClient() {
       throw new WriteRejected("Anslut Spotify igen och godkänn att appen får följa artister.", 403);
     }
     if (write?.method === "PUT" && write.permission === "savedSongs" && !session.canSaveSongs) {
-      throw new WriteRejected("Anslut Spotify igen och godkänn att appen får spara låtar i biblioteket.", 403);
+      throw new WriteRejected("Anslut Spotify igen och godkänn att appen får spara i biblioteket.", 403);
     }
     return spotifyRequest(url, session.accessToken, write);
   }
@@ -303,6 +321,69 @@ export async function getSpotifySavedTracks(): Promise<SourceTrack[]> {
   return tracks;
 }
 
+export async function readSpotifyListeningTracks(range?: TopTrackRange): Promise<SourceTrack[]> {
+  const client = await createSpotifyClient();
+  const items = range
+    ? (await client.get<SpotifyPage<SpotifyItemData>>(spotifyUrl("/v1/me/top/tracks", { time_range: range, limit: "50" }), "topTracks")).items
+      ?.map((item) => ({ item }))
+    : (await client.get<SpotifyPage<SpotifyPlaylistItemData>>(spotifyUrl("/v1/me/player/recently-played", { limit: "50" }), "recentlyPlayed")).items;
+  if (!Array.isArray(items)) throw new AppError("Spotify skickade ett oväntat svar för låtarna.", 502);
+  return items.map(toSourceTrack);
+}
+
+function spotifyAlbum(album?: SpotifyAlbumData): Album | undefined {
+  const { id, name, artists, release_date, total_tracks, images } = album ?? {};
+  const artist = artists?.map(({ name }) => name).filter(Boolean).join(", ");
+  if (!id || !spotifyId.test(id) || !name?.trim() || !artist) return;
+  return {
+    id, title: name, artist,
+    releaseDate: release_date,
+    trackCount: total_tracks,
+    artworkUrl: providerHttpsUrl(images?.[0]?.url, ["i.scdn.co", "image-cdn-ak.spotifycdn.com", "image-cdn-fa.spotifycdn.com"]),
+    url: `https://open.spotify.com/album/${id}`,
+  };
+}
+
+async function* spotifySavedAlbums() {
+  const client = await createSpotifyClient();
+  for await (const page of spotifyPages<{ album?: SpotifyAlbumData }>(client, spotifyUrl(savedAlbumsPath, { limit: "50" }), "savedSongs")) {
+    yield page.flatMap(({ album }) => spotifyAlbum(album) ?? []);
+  }
+}
+
+export async function getSpotifySavedAlbums(): Promise<Album[]> {
+  const albums: Album[] = [];
+  for await (const page of spotifySavedAlbums()) albums.push(...page);
+  return albums;
+}
+
+export async function getSpotifySavedAlbum(id: string): Promise<Album> {
+  if (!spotifyId.test(id)) throw new AppError("Välj ett giltigt Spotify-album.");
+  for await (const page of spotifySavedAlbums()) {
+    const album = page.find((item) => item.id === id);
+    if (album) return album;
+  }
+  throw new AppError("Albumet finns inte i ditt Spotify-bibliotek.", 404);
+}
+
+export async function readSpotifyAlbumTracks(album: Album): Promise<SourceTrack[]> {
+  const client = await createSpotifyClient();
+  const tracks: SourceTrack[] = [];
+  const first = spotifyUrl(`/v1/albums/${encodeURIComponent(album.id)}/tracks`, { limit: "50" });
+  for await (const page of spotifyPages<SpotifyItemData | null>(client, first)) {
+    for (const track of page) tracks.push(toSourceTrack({ item: track }, tracks.length));
+  }
+  return tracks;
+}
+
+export async function searchSpotifyAlbums(query: string): Promise<Album[]> {
+  const client = await createSpotifyClient();
+  const { albums } = await client.get<{ albums?: SpotifyPage<SpotifyAlbumData> }>(
+    spotifyUrl("/v1/search", { q: query, type: "album", limit: "10" }),
+  );
+  return albums?.items.flatMap((album) => spotifyAlbum(album) ?? []) ?? [];
+}
+
 function spotifyCatalogTrack(item: SpotifyItemData): Track[] {
   const { track, unavailable } = toSourceTrack({ item }, 0);
   if (unavailable || item.is_playable === false || item.restrictions?.reason) return [];
@@ -433,6 +514,19 @@ export async function saveSpotifyTracks(trackIds: string[]): Promise<void> {
     throw new WriteRejected("Spotify kunde inte spara den här låten i biblioteket.", 422);
   }
   assertSpotifyWrite(response, true);
+}
+
+export async function saveSpotifyAlbum(id: string): Promise<void> {
+  const message = "Spotify kunde inte spara den här albumutgåvan i biblioteket.";
+  if (!spotifyId.test(id)) throw new WriteRejected(message, 422);
+  const client = await createSpotifyClient();
+  let response = await client.putSavedSongs(spotifyUrl("/v1/me/library", { uris: `spotify:album:${id}` }));
+  if ([400, 403, 404, 405, 422].includes(response.status)) {
+    response = await client.putSavedSongs(spotifyUrl(savedAlbumsPath), { ids: [id] });
+  }
+  if ([403, 404, 405].includes(response.status)) throw new WriteRejected("Spotify gav inte appen åtkomst att spara album.", 403);
+  if (response.status === 400 || response.status === 422) throw new WriteRejected(message, 422);
+  assertSpotifyWrite(response);
 }
 
 export async function spotifyTransferTarget(): Promise<TransferTarget> {

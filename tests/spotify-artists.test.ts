@@ -61,4 +61,15 @@ test("Spotify saved-song consent distinguishes library reads from writes", async
   await assert.rejects(() => exchangeSpotifyCode("mock-code", "soundcloud-to-spotify", "saved-songs"), { status: 403 });
   scopes.push("user-library-modify");
   assert.equal((await exchangeSpotifyCode("mock-code", "soundcloud-to-spotify", "saved-songs")).refresh_token, "mock-refresh");
+
+  scopes = [...playlistRead, "user-library-read"];
+  await exchangeSpotifyCode("mock-code", "spotify-to-apple", "albums");
+  await assert.rejects(() => exchangeSpotifyCode("mock-code", "apple-to-spotify", "albums"), { status: 403 });
+  scopes = [...playlistRead, "user-library-modify"];
+  await exchangeSpotifyCode("mock-code", "apple-to-spotify", "albums");
+  scopes = [...playlistRead, "user-read-recently-played"];
+  await exchangeSpotifyCode("mock-code", "spotify-to-apple", "recently-played");
+  await assert.rejects(() => exchangeSpotifyCode("mock-code", "spotify-to-apple", "top-tracks"), { status: 403 });
+  scopes = [...playlistRead, "user-top-read"];
+  await exchangeSpotifyCode("mock-code", "spotify-to-apple", "top-tracks");
 });
