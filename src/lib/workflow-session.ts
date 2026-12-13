@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { getAppleConnection } from "./apple-session";
-import { isDemoMode, secureCookies } from "./config";
-import type { TransferDirection } from "./direction";
+import { isDemoMode, providerConfigured, secureCookies } from "./config";
+import { artistCapabilities, directions, isProvider, providerIds, providers, supportsArtistDirection, type Provider, type TransferDirection } from "./direction";
 import { AppError } from "./errors";
+import { previewStore } from "./preview-store";
+import { supportsSavedSongsLibrary } from "./saved-song-options";
+import { getSoundCloudConnection } from "./soundcloud-auth";
 import { getSpotifyConnection } from "./spotify-auth";
 import type { SessionStatus } from "./workflow-types";
+import { getYouTubeConnection } from "./youtube-auth";
 
 const demoCookie = "musictransfer-demo";
 const browserCookie = "musictransfer-browser";
@@ -17,13 +21,66 @@ const cookieOptions = () => ({
   maxAge: 86_400,
 });
 
-function demoStatus(connected: Set<string>): SessionStatus {
+function status(demo: boolean, connectionStatus: SessionStatus["providers"]): SessionStatus {
   return {
-    demo: true,
-    spotifyConnected: connected.has("spotify"),
-    spotifyCanWrite: connected.has("spotify"),
-    appleConnected: connected.has("apple"),
+    demo,
+    providers: connectionStatus,
+    spotifyConnected: connectionStatus.spotify.connected,
+    spotifyCanWrite: connectionStatus.spotify.canWrite,
+    appleConnected: connectionStatus.apple.connected,
   };
+}
+
+function demoStatus(connected: Set<string>): SessionStatus {
+  const entries = providerIds.map((id) => {
+    const active = connected.has(id);
+    return [id, {
+      available: true,
+      connected: active,
+      canWrite: active,
+      artistCanRead: active && artistCapabilities[id].source,
+      artistCanFollow: active && artistCapabilities[id].target,
+      savedSongsCanRead: active,
+      savedSongsCanSave: active && supportsSavedSongsLibrary(id),
+      canReadRecentTracks: active && (id === "spotify" || id === "apple"),
+      canReadTopTracks: active && id === "spotify",
+    }];
+  });
+  return status(true, Object.fromEntries(entries) as SessionStatus["providers"]);
+}
+
+async function liveConnections() {
+  const [spotify, apple, soundcloud, youtube] = await Promise.all([
+    providerConfigured("spotify") ? getSpotifyConnection() : null,
+    providerConfigured("apple") ? getAppleConnection() : null,
+    providerConfigured("soundcloud") ? getSoundCloudConnection() : null,
+    providerConfigured("youtube") ? getYouTubeConnection() : null,
+  ]);
+  return { spotify, apple, soundcloud, youtube };
+}
+
+function artistAccess(id: Provider, connections: Awaited<ReturnType<typeof liveConnections>>) {
+  const connected = Boolean(connections[id]);
+  if (id === "spotify") {
+    const artistCanRead = connections.spotify?.canReadArtists === true;
+    return { artistCanRead, artistCanFollow: artistCanRead && connections.spotify?.canFollowArtists === true };
+  }
+  return {
+    artistCanRead: connected && artistCapabilities[id].source,
+    artistCanFollow: connected && artistCapabilities[id].target
+      && (id !== "youtube" || connections.youtube?.canWrite === true),
+  };
+}
+
+export function savedSongsAccess(id: Provider, connections: Awaited<ReturnType<typeof liveConnections>>) {
+  if (id === "spotify") {
+    return {
+      savedSongsCanRead: connections.spotify?.canReadSavedSongs === true,
+      savedSongsCanSave: connections.spotify?.canSaveSongs === true,
+    };
+  }
+  const connected = Boolean(connections[id]);
+  return { savedSongsCanRead: connected, savedSongsCanSave: connected && supportsSavedSongsLibrary(id) };
 }
 
 export async function sessionStatus(): Promise<SessionStatus> {
@@ -32,13 +89,25 @@ export async function sessionStatus(): Promise<SessionStatus> {
     return demoStatus(new Set(jar.get(demoCookie)?.value.split(",")));
   }
 
-  const [spotify, apple] = await Promise.all([getSpotifyConnection(), getAppleConnection()]);
-  return { demo: false, spotifyConnected: Boolean(spotify), spotifyCanWrite: spotify?.canWrite ?? false, appleConnected: Boolean(apple) };
+  const connections = await liveConnections();
+  const entries = providerIds.map((id) => {
+    const connection = connections[id];
+    return [id, {
+      available: providerConfigured(id),
+      connected: Boolean(connection),
+      canWrite: Boolean(connection && (!("canWrite" in connection) || connection.canWrite === true)),
+      ...artistAccess(id, connections),
+      ...savedSongsAccess(id, connections),
+      canReadRecentTracks: id === "apple" ? Boolean(connection) : id === "spotify" && connections.spotify?.canReadRecentTracks === true,
+      canReadTopTracks: id === "spotify" && connections.spotify?.canReadTopTracks === true,
+    }];
+  });
+  return status(false, Object.fromEntries(entries) as SessionStatus["providers"]);
 }
 
 export async function connectDemo(provider: unknown): Promise<SessionStatus> {
-  if (!isDemoMode()) throw new AppError("Demoläget är avstängt.", 403);
-  if (provider !== "spotify" && provider !== "apple") throw new AppError("Välj en musiktjänst.");
+  if (!isDemoMode()) throw new AppError("Demo mode is disabled.", 403);
+  if (!isProvider(provider)) throw new AppError("Choose a music service.");
   const jar = await cookies();
   const connected = new Set(jar.get(demoCookie)?.value.split(","));
   connected.add(provider);
@@ -46,33 +115,77 @@ export async function connectDemo(provider: unknown): Promise<SessionStatus> {
   return demoStatus(connected);
 }
 
-export async function requireSession() {
+export async function requireSession(direction: TransferDirection, targetOnly = false) {
+  const { source, target, sourceName, targetName } = directions[direction];
   if (isDemoMode()) {
     const status = await sessionStatus();
-    if (status.spotifyConnected && status.appleConnected) return { demo: true as const, account: "demo" };
+    if ((targetOnly || status.providers[source].connected) && status.providers[target].connected) {
+      return { demo: true as const, account: targetOnly ? `demo-destination-${target}` : "demo" };
+    }
   } else {
-    const [spotify, apple] = await Promise.all([getSpotifyConnection(), getAppleConnection()]);
-    if (spotify && apple) {
-      const account = createHash("sha256").update(apple.token).update("\0").update(spotify.userId).digest("hex");
-      return { demo: false as const, spotify, apple, account };
+    if ((!targetOnly && !providerConfigured(source)) || !providerConfigured(target)) {
+      throw new AppError(targetOnly ? "The destination service must be configured on the server." : "Both services must be configured on the server.", 503);
+    }
+    const connections = await liveConnections();
+    const { apple, spotify, soundcloud, youtube } = connections;
+    const identities = { apple: apple?.token, spotify: spotify?.userId, soundcloud: soundcloud?.userId, youtube: youtube?.userId };
+    if ((targetOnly || identities[source]) && identities[target]) {
+      // Keep saved Spotify/Apple transfers accessible with the previous account key.
+      const pair = direction === "spotify-to-apple" || direction === "apple-to-spotify";
+      const key = targetOnly ? JSON.stringify([target, identities[target]]) : pair && apple && spotify
+        ? `${apple.token}\0${spotify.userId}`
+        : JSON.stringify([source, identities[source], target, identities[target]]);
+      const account = createHash("sha256").update(key).digest("hex");
+      return { demo: false as const, connections, account };
     }
   }
 
-  throw new AppError("Anslut Spotify och Apple Music för att fortsätta.", 401);
+  throw new AppError(`Connect ${targetOnly ? targetName : `${sourceName} and ${targetName}`} to continue.`, 401);
 }
 
-export function assertDirectionAccess(session: Awaited<ReturnType<typeof requireSession>>, direction: TransferDirection) {
-  if (direction === "apple-to-spotify" && !session.demo && !session.spotify.canWrite) {
-    throw new AppError("Anslut Spotify igen och godkänn att appen får skapa privata spellistor.", 403);
+export type WorkflowSession = Awaited<ReturnType<typeof requireSession>>;
+
+export function assertArtistDirection(direction: TransferDirection): void {
+  if (!supportsArtistDirection(direction)) {
+    throw new AppError("Apple Music can receive artist favorites. Choose another source to read followed artists.", 400);
   }
+}
+
+export function assertArtistAccess(session: WorkflowSession, direction: TransferDirection): void {
+  assertArtistDirection(direction);
+  if (session.demo) return;
+  const { source, target, sourceName, targetName } = directions[direction];
+  if (!artistAccess(source, session.connections).artistCanRead) {
+    throw new AppError(`Connect ${sourceName} and grant access to followed artists.`, 403);
+  }
+  if (!artistAccess(target, session.connections).artistCanFollow) {
+    throw new AppError(`Connect ${targetName} and allow the app to follow artists.`, 403);
+  }
+}
+
+export function assertDirectionAccess(session: WorkflowSession, direction: TransferDirection) {
+  if (session.demo) return;
+  const { target } = directions[direction];
+  if ((target === "spotify" || target === "youtube") && !session.connections[target]?.canWrite) {
+    throw new AppError(`Connect ${providers[target]} and allow the app to create private playlists.`, 403);
+  }
+}
+
+export async function openStoredPreview(id: string) {
+  const browserId = await browserSessionId();
+  const store = previewStore();
+  const direction = store.readDirection(id, browserId);
+  const session = await requireSession(direction, store.isTargetOnly(id, browserId));
+  const owner = { browserId, account: session.account };
+  return { store, session, owner, preview: store.read(id, owner) };
 }
 
 export async function browserSessionId(create = false): Promise<string | undefined> {
   const jar = await cookies();
   const existing = jar.get(browserCookie)?.value;
-  if (existing && /^[a-f\d-]{36}$/.test(existing)) return existing;
-  if (!create) return;
-  const id = randomUUID();
-  jar.set(browserCookie, id, cookieOptions());
+  const valid = existing && /^[a-f\d-]{36}$/.test(existing) ? existing : undefined;
+  if (!create) return valid;
+  const id = valid ?? randomUUID();
+  jar.set(browserCookie, id, { ...cookieOptions(), maxAge: 30 * 86_400 });
   return id;
 }

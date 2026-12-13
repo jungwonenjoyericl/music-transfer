@@ -1,6 +1,6 @@
 import { assertSameOrigin } from "@/lib/config";
 import { errorResponse, jsonResponse, readJson } from "@/lib/errors";
-import { connectDemo, sessionStatus } from "@/lib/workflow-session";
+import { browserSessionId, connectDemo, sessionStatus } from "@/lib/workflow-session";
 
 export async function GET() {
   try {
@@ -13,7 +13,9 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    return jsonResponse(await connectDemo((await readJson(request)).provider));
+    const status = await connectDemo((await readJson(request)).provider);
+    await browserSessionId(true);
+    return jsonResponse(status);
   } catch (error) {
     return errorResponse(error);
   }

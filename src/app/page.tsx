@@ -4,71 +4,50 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
-  AudioLines,
   Check,
   ChevronDown,
   CircleAlert,
   Disc3,
-  FlaskConical,
+  Link2,
   ListMusic,
   LoaderCircle,
   LockKeyhole,
-  Music,
+  Play,
 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { defaultDirection, directions, parseDirection, type TransferDirection } from "@/lib/direction";
+import { defaultDirection, demoExamples, directions, getDirection, isProvider, parseDirection, providerIds, providers, type Provider, type TransferDirection } from "@/lib/direction";
 import { connectAppleMusic, prepareAppleMusic } from "@/lib/musickit";
-import type { PreviewResponse, SessionStatus, TransferResult } from "@/lib/workflow-types";
+import { savedSongsSourceId, supportsSavedSongsLibrary, type SavedSongsDestination } from "@/lib/saved-song-options";
+import { listeningSource, listeningSourceOptions } from "@/lib/listening-options";
+import type { Track } from "@/lib/types";
+import type { PreviewResponse, SessionStatus, SourcePlaylist, TransferProgress } from "@/lib/workflow-types";
+import { BatchPicker, BatchReview, BatchSummary, confirmTransfer, driveTransfer, transferStatusUrl, useBatchTransfer } from "./batch-transfer";
+import batchStyles from "./batch-transfer.module.css";
+import { DestinationSelect } from "./destination-select";
+import { TrackCsvImport } from "./track-csv-controls";
 import { PreviewTracks, TransferSummary } from "./transfer-view";
+import { errorText, postJson, requestJson, RequestError } from "./workflow-http";
+import { PlaylistCover, ProviderRoute, ServiceIcon, WorkflowHeader, WorkflowSteps } from "./workflow-ui";
 
-type Provider = "spotify" | "apple";
 type Playlist = PreviewResponse["playlist"];
 
-const services = [
-  { provider: "spotify", name: "Spotify" },
-  { provider: "apple", name: "Apple Music" },
-] as const;
+const oauthProviders = ["spotify", "soundcloud", "youtube"] as const;
+const oauthReturnKey = "musictransfer-oauth-return";
+const oauthReviewKey = "musictransfer-oauth-review";
+const savedSongsReturnKey = "musictransfer-saved-songs-return";
+const listeningReturnKey = "musictransfer-listening-return";
+const previewFallback = "The playlist could not be previewed. Try again.";
 
-class RequestError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
-
-async function requestJson<T>(path: string, fallback: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(path, { ...options, cache: "no-store" });
-  const body: unknown = await response.json().catch(() => undefined);
-  if (!response.ok || !body) {
-    const message = typeof body === "object" && body !== null && "error" in body
-      ? body.error
-      : undefined;
-    throw new RequestError(typeof message === "string" ? message : fallback, response.status);
-  }
-  return body as T;
-}
-
-function postJson(body: unknown): RequestInit {
-  return {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  };
-}
-
-function errorText(error: unknown, fallback: string) {
-  return error instanceof Error && !(error instanceof TypeError) ? error.message : fallback;
-}
-
-function ServiceIcon({ provider }: { provider: Provider }) {
-  if (provider === "apple") {
-    return <span className="service-icon apple-icon" aria-hidden="true"><Music size={22} strokeWidth={2.8} /></span>;
-  }
-  return (
-    <span className="service-icon spotify-icon" aria-hidden="true">
-      <span className="spotify-mark"><i /><i /><i /></span>
-    </span>
-  );
+function rememberTransfer(previewId?: string, reviewId?: string): void {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("transfer") === (previewId ?? null) && url.searchParams.get("preview") === (reviewId ?? null)) return;
+  if (previewId) url.searchParams.set("transfer", previewId);
+  else url.searchParams.delete("transfer");
+  if (reviewId) url.searchParams.set("preview", reviewId);
+  else url.searchParams.delete("preview");
+  window.history.replaceState(window.history.state, "", url);
 }
 
 export default function MusicTransfer() {
@@ -82,42 +61,95 @@ export default function MusicTransfer() {
   const [appleError, setAppleError] = useState("");
   const [appleAttempt, setAppleAttempt] = useState(0);
   const [playlists, setPlaylists] = useState<Playlist[]>();
+  const [savedSongs, setSavedSongs] = useState<SourcePlaylist>();
+  const [savedSongsDestination, setSavedSongsDestination] = useState<SavedSongsDestination>("playlist");
   const [playlistError, setPlaylistError] = useState("");
   const [playlistAttempt, setPlaylistAttempt] = useState(0);
   const [playlistId, setPlaylistId] = useState("");
+  const [destinationId, setDestinationId] = useState("");
   const [preview, setPreview] = useState<PreviewResponse>();
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyError, setCopyError] = useState("");
-  const [result, setResult] = useState<TransferResult>();
+  const [progress, setProgress] = useState<TransferProgress>();
+  const [restoreId, setRestoreId] = useState<string>();
+  const [restorePreviewId, setRestorePreviewId] = useState<string>();
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchDemoBusy, setBatchDemoBusy] = useState(false);
+  const batch = useBatchTransfer(direction, () => setSessionAttempt((attempt) => attempt + 1));
   const live = session?.demo === false;
-  const reverse = direction === "apple-to-spotify";
-  const { sourceName, targetName } = directions[direction];
-  const orderedServices = reverse ? [services[1], services[0]] : services;
-  const needsSpotifyWrite = reverse && Boolean(session?.spotifyConnected && !session.spotifyCanWrite);
-  const ready = Boolean(session?.spotifyConnected && session.appleConnected && !needsSpotifyWrite);
+  const { source, target, sourceName, targetName } = directions[direction];
+  const sourceAccount = session?.providers[source];
+  const targetAccount = session?.providers[target];
+  const needsWrite = Boolean(targetAccount?.connected && !targetAccount.canWrite);
+  const ready = Boolean(sourceAccount?.available && sourceAccount.connected && targetAccount?.available && targetAccount.connected && !needsWrite);
+  const targetReady = Boolean(targetAccount?.available && targetAccount.connected && targetAccount.canWrite);
+  const copyReady = preview?.targetOnly || progress?.targetOnly ? targetReady : ready;
+  const includesApple = source === "apple" || target === "apple";
+  const loadAppleKit = live && includesApple && session?.providers.apple.available;
   const previewId = preview?.previewId;
+  const transferEnded = progress?.state === "completed" || progress?.state === "interrupted";
+  const hasPreview = batchMode ? Boolean(batch.active?.preview) : Boolean(preview);
+  const copying = batchMode ? batch.started : Boolean(progress) || copyBusy;
+  const workflowStep = copying ? 3 : hasPreview ? 2 : ready ? 1 : 0;
+  const busy = Boolean(connecting) || previewBusy || copyBusy || Boolean(batch.busy) || batchDemoBusy;
+  const reviewingSavedSongs = playlistId === savedSongsSourceId;
+  const canSaveToLibrary = supportsSavedSongsLibrary(target);
+  const needsSavedRead = reviewingSavedSongs && sourceAccount?.savedSongsCanRead === false;
+  const needsSavedWrite = reviewingSavedSongs && savedSongsDestination === "library" && targetAccount?.savedSongsCanSave === false;
+  const listening = listeningSource(playlistId);
+  const listeningOptions = listeningSourceOptions(source);
+  const needsListeningAccess = source === "spotify" && (listening?.intent === "recently-played"
+    ? sourceAccount?.canReadRecentTracks === false : listening?.intent === "top-tracks" && sourceAccount?.canReadTopTracks === false);
 
   useEffect(() => {
     const controller = new AbortController();
-    const fallback = "Det gick inte att läsa anslutningarna. Försök igen.";
+    const fallback = "Connections could not be loaded. Try again.";
     requestJson<SessionStatus>("/api/session", fallback, { signal: controller.signal })
       .then((status) => {
         if (controller.signal.aborted) return;
         const url = new URL(window.location.href);
         const savedDirection = parseDirection(url.searchParams.get("direction"));
-        if (savedDirection) setDirection(savedDirection);
-        const spotifyStatus = url.searchParams.get("spotify");
-        if (spotifyStatus === "denied") {
-          setConnectionError("Spotify-åtkomst nekades. Godkänn behörigheten för överföringen och kontrollera att ditt konto har tillgång till Spotify-appen.");
-        } else if (spotifyStatus === "error") {
-          setConnectionError("Spotify kunde inte anslutas. Försök igen.");
-        }
-        if (spotifyStatus) {
-          url.searchParams.delete("spotify");
+        const available = providerIds.filter((provider) => status.providers[provider].available);
+        const configuredDirection = available.length >= 2 ? getDirection(available[0], available[1]) : undefined;
+        if (savedDirection || configuredDirection) setDirection(savedDirection ?? configuredDirection ?? defaultDirection);
+        const returningProvider = oauthProviders.find((provider) => url.searchParams.has(provider));
+        if (returningProvider) {
+          const result = url.searchParams.get(returningProvider);
+          const name = providers[returningProvider];
+          if (result === "denied") {
+            setConnectionError(`Access to ${name} was denied. Check that the account has access and grant the transfer permissions.`);
+          } else if (result === "error") {
+            setConnectionError(`${name} could not be connected. Try again.`);
+          }
+          const previous = sessionStorage.getItem(oauthReturnKey);
+          if (previous) url.searchParams.set("transfer", previous);
+          sessionStorage.removeItem(oauthReturnKey);
+          const previousReview = sessionStorage.getItem(oauthReviewKey);
+          if (previousReview) url.searchParams.set("preview", previousReview);
+          sessionStorage.removeItem(oauthReviewKey);
+          if (url.searchParams.get("intent") === "saved-songs") {
+            setPlaylistId(savedSongsSourceId);
+            setSavedSongsDestination(sessionStorage.getItem(savedSongsReturnKey) === "library" ? "library" : "playlist");
+            sessionStorage.removeItem(savedSongsReturnKey);
+            url.searchParams.delete("intent");
+          }
+          const returningIntent = url.searchParams.get("intent");
+          if (returningIntent === "recently-played" || returningIntent === "top-tracks") {
+            const previousListening = listeningSource(sessionStorage.getItem(listeningReturnKey));
+            setPlaylistId(previousListening?.intent === returningIntent ? previousListening.id
+              : returningIntent === "recently-played" ? "recently-played" : "top-tracks-medium");
+            sessionStorage.removeItem(listeningReturnKey);
+            url.searchParams.delete("intent");
+          }
+          url.searchParams.delete(returningProvider);
           window.history.replaceState(window.history.state, "", url);
         }
+        const savedTransferId = url.searchParams.get("transfer") || undefined;
+        setRestoreId(savedTransferId);
+        setRestorePreviewId(savedTransferId ? undefined : url.searchParams.get("preview") || undefined);
         setSession(status);
       })
       .catch((error: unknown) => {
@@ -127,24 +159,72 @@ export default function MusicTransfer() {
   }, [sessionAttempt]);
 
   useEffect(() => {
-    if (!live) return;
+    if (!session || !restoreId) return;
+    const controller = new AbortController();
+    const fallback = "The saved transfer status could not be loaded.";
+    requestJson<TransferProgress>(transferStatusUrl(restoreId), fallback, { signal: controller.signal })
+      .then((saved) => {
+        if (controller.signal.aborted) return;
+        setDirection(saved.direction);
+        setProgress(saved);
+        setCopyError("");
+        setRestoreId(undefined);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setCopyError(errorText(error, fallback));
+        if (error instanceof RequestError && error.status === 404) {
+          setRestoreId(undefined);
+          rememberTransfer();
+        }
+      });
+    return () => controller.abort();
+  }, [session, restoreId, restoreAttempt]);
+
+  useEffect(() => {
+    if (!session || !restorePreviewId) return;
+    const controller = new AbortController();
+    const fallback = "The saved preview could not be loaded.";
+    requestJson<PreviewResponse>(`/api/preview?previewId=${encodeURIComponent(restorePreviewId)}`, fallback, { signal: controller.signal })
+      .then((saved) => {
+        if (controller.signal.aborted) return;
+        setDirection(saved.direction);
+        setPreview(saved);
+        setPlaylistId(saved.playlist.id);
+        setPreviewError("");
+        setRestorePreviewId(undefined);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setPreviewError(errorText(error, fallback));
+        if (error instanceof RequestError && error.status === 404) {
+          setRestorePreviewId(undefined);
+          rememberTransfer();
+        }
+      });
+    return () => controller.abort();
+  }, [session, restorePreviewId, restoreAttempt]);
+
+  useEffect(() => {
+    if (!loadAppleKit) return;
     let active = true;
     prepareAppleMusic().then(() => {
       if (active) setAppleReady(true);
     }).catch((error: unknown) => {
-      if (active) setAppleError(errorText(error, "Det gick inte att läsa in Apple Music."));
+      if (active) setAppleError(errorText(error, "Apple Music could not be loaded."));
     });
     return () => { active = false; };
-  }, [live, appleAttempt]);
+  }, [loadAppleKit, appleAttempt]);
 
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    const fallback = `Det gick inte att hämta dina spellistor från ${sourceName}.`;
-    requestJson<{ playlists: Playlist[] }>(`/api/playlists?direction=${direction}`, fallback, { signal: controller.signal })
-      .then(({ playlists }) => {
+    const fallback = `Your playlists could not be loaded from ${sourceName}.`;
+    requestJson<{ playlists: Playlist[]; savedSongs?: SourcePlaylist }>(`/api/playlists?direction=${direction}`, fallback, { signal: controller.signal })
+      .then(({ playlists, savedSongs }) => {
         if (controller.signal.aborted) return;
         setPlaylists(playlists);
+        setSavedSongs(savedSongs);
         setPlaylistError("");
       })
       .catch((error: unknown) => {
@@ -152,6 +232,7 @@ export default function MusicTransfer() {
         setPlaylistError(errorText(error, fallback));
         if (error instanceof RequestError && error.status === 401) {
           setPlaylists(undefined);
+          setSavedSongs(undefined);
           setSessionAttempt((attempt) => attempt + 1);
         }
       });
@@ -163,17 +244,26 @@ export default function MusicTransfer() {
   }, [previewId]);
 
   useEffect(() => {
-    if (result) document.getElementById("result-title")?.focus();
-  }, [result]);
+    if (transferEnded) document.getElementById("result-title")?.focus();
+  }, [transferEnded]);
 
-  async function connect(provider: Provider) {
-    if (!session || connecting || previewBusy || copyBusy) return;
+  async function connect(provider: Provider, intent?: "saved-songs" | "recently-played" | "top-tracks") {
+    if (!session?.providers[provider].available || busy) return;
     setConnectionError("");
     setConnecting(provider);
-    const fallback = "Anslutningen misslyckades. Försök igen.";
-    if (!session.demo && provider === "spotify") {
-      // The OAuth route redirects the entire document to Spotify.
-      window.location.assign(new URL(`/api/spotify/connect?direction=${direction}`, window.location.origin).href);
+    const fallback = "Connection failed. Try again.";
+    if (!session.demo && provider !== "apple") {
+      const currentTransferId = progress?.previewId ?? restoreId;
+      if (currentTransferId) sessionStorage.setItem(oauthReturnKey, currentTransferId);
+      const currentReviewId = new URL(window.location.href).searchParams.get("preview");
+      if (!currentTransferId && currentReviewId) sessionStorage.setItem(oauthReviewKey, currentReviewId);
+      const params = new URLSearchParams({ direction });
+      if (intent) {
+        params.set("intent", intent);
+        if (intent === "saved-songs") sessionStorage.setItem(savedSongsReturnKey, savedSongsDestination);
+        else sessionStorage.setItem(listeningReturnKey, playlistId);
+      }
+      window.location.assign(new URL(`/api/${provider}/connect?${params}`, window.location.origin).href);
       return;
     }
     try {
@@ -181,7 +271,21 @@ export default function MusicTransfer() {
         await requestJson<unknown>("/api/session", fallback, postJson({ provider }));
       } else {
         await connectAppleMusic();
-        clearPreview();
+        const currentTransferId = progress?.previewId ?? restoreId;
+        if (currentTransferId) {
+          setPreview(undefined);
+          setProgress(undefined);
+          setRestoreId(currentTransferId);
+          setRestoreAttempt((attempt) => attempt + 1);
+        } else {
+          const currentReviewId = new URL(window.location.href).searchParams.get("preview");
+          if (currentReviewId) {
+            setPreview(undefined);
+            setRestorePreviewId(currentReviewId);
+          } else {
+            clearPreview();
+          }
+        }
       }
       setSession(await requestJson<SessionStatus>("/api/session", fallback));
     } catch (error) {
@@ -195,33 +299,54 @@ export default function MusicTransfer() {
     setPreview(undefined);
     setPreviewError("");
     setCopyError("");
-    setResult(undefined);
+    setProgress(undefined);
+    setRestoreId(undefined);
+    setRestorePreviewId(undefined);
+    rememberTransfer();
   }
 
-  function switchDirection() {
-    const next = reverse ? defaultDirection : "apple-to-spotify";
+  function changeDirection(next: TransferDirection | undefined) {
+    if (!next || next === direction || busy) return;
     const url = new URL(window.location.href);
-    if (next === defaultDirection) url.searchParams.delete("direction");
-    else url.searchParams.set("direction", next);
+    url.searchParams.set("direction", next);
     window.history.replaceState(window.history.state, "", url);
     setDirection(next);
     setConnectionError("");
     setPlaylists(undefined);
+    setSavedSongs(undefined);
+    setDestinationId("");
+    setSavedSongsDestination("playlist");
     setPlaylistId("");
     setPlaylistError("");
+    batch.clear();
     clearPreview();
   }
 
-  async function loadPreview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!ready || !playlistId || connecting || previewBusy || copyBusy) return;
+  async function connectDemoPair(demoSession: SessionStatus, fallback: string) {
+    let current = demoSession;
+    for (const provider of [source, target]) {
+      if (current.providers[provider].connected) continue;
+      current = await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider }));
+      setSession(current);
+    }
+  }
+
+  async function loadPreview(input: { playlistId: string } | { csv: string; name: string }, demoSession?: SessionStatus) {
     clearPreview();
     setPreviewBusy(true);
-    const fallback = "Det gick inte att förhandsgranska spellistan. Försök igen.";
     try {
-      setPreview(await requestJson<PreviewResponse>("/api/preview", fallback, postJson({ playlistId, direction })));
+      if (demoSession) {
+        await connectDemoPair(demoSession, previewFallback);
+      }
+      setPlaylistId("playlistId" in input ? input.playlistId : "");
+      const library = "playlistId" in input && input.playlistId === savedSongsSourceId && savedSongsDestination === "library";
+      setPreview(await requestJson<PreviewResponse>("/api/preview", previewFallback, postJson({
+        ...input, direction,
+        destinationId: library || demoSession ? undefined : destinationId || undefined,
+        savedSongsDestination: library ? "library" : undefined,
+      })));
     } catch (error) {
-      setPreviewError(errorText(error, fallback));
+      setPreviewError(errorText(error, previewFallback));
       if (error instanceof RequestError && error.status === 401) {
         setSessionAttempt((attempt) => attempt + 1);
       }
@@ -230,26 +355,76 @@ export default function MusicTransfer() {
     }
   }
 
+  async function openBatchDemo(demoSession: SessionStatus) {
+    if (busy) return;
+    setBatchMode(true);
+    setBatchDemoBusy(true);
+    clearPreview();
+    try {
+      await connectDemoPair(demoSession, previewFallback);
+      const response = await requestJson<{ playlists: Playlist[] }>(`/api/playlists?direction=${direction}`, previewFallback);
+      setPlaylists(response.playlists);
+      await batch.loadPreviews(response.playlists.map((playlist) => ({ playlist })));
+    } catch (error) {
+      setPlaylistError(errorText(error, previewFallback));
+    } finally {
+      setBatchDemoBusy(false);
+    }
+  }
+
+  function submitPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (ready && playlistId && !busy && !needsSavedRead && !needsSavedWrite && !needsListeningAccess) void loadPreview({ playlistId });
+  }
+
   function selectCandidate(position: number, trackId: string | null) {
     setPreview((current) => current && {
       ...current,
-      rows: current.rows.map((row) => row.position === position ? { ...row, selectedId: trackId } : row),
+      rows: current.rows.map((row) => row.position === position && row.selectedId !== trackId
+        ? { ...row, selectedId: trackId, alreadyPresent: false } : row),
+    });
+    setCopyError("");
+  }
+
+  async function searchCatalog(position: number, query: string, signal: AbortSignal): Promise<Track[]> {
+    const { matches } = await requestJson<{ matches: Track[] }>(
+      "/api/preview/search",
+      "Catalog search failed.",
+      { ...postJson({ previewId, position, query }), signal },
+    );
+    return matches;
+  }
+
+  function chooseSearchMatch(position: number, candidate: Track) {
+    setPreview((current) => current && {
+      ...current,
+      rows: current.rows.map((row) => row.position !== position ? row : {
+        ...row,
+        candidates: row.candidates.some(({ id }) => id === candidate.id) ? row.candidates : [...row.candidates, candidate],
+        selectedId: candidate.id,
+        alreadyPresent: row.selectedId === candidate.id && row.alreadyPresent,
+      }),
     });
     setCopyError("");
   }
 
   async function copyPlaylist() {
-    if (!ready || !preview || connecting || copyBusy || result || !preview.rows.some((row) => row.selectedId !== null)) return;
+    const id = progress?.previewId ?? previewId;
+    if (!id || !copyReady || connecting || copyBusy || transferEnded) return;
+    const selections = preview?.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+    if (!progress && !selections?.some(({ trackId }) => trackId !== null)) return;
+
     setCopyBusy(true);
     setCopyError("");
-    const fallback = "Kopieringen misslyckades. Kontrollera din anslutning och försök igen.";
-    const selections = preview.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
+    const fallback = "Transfer status could not be loaded. Check your connection and try again.";
     try {
-      setResult(await requestJson<TransferResult>(
-        "/api/transfer",
-        fallback,
-        postJson({ previewId: preview.previewId, selections }),
-      ));
+      rememberTransfer(id);
+      const statusUrl = transferStatusUrl(id);
+      const current = progress
+        ? await requestJson<TransferProgress>(statusUrl, fallback)
+        : await confirmTransfer(id, selections ?? []);
+      setProgress(current);
+      await driveTransfer(current, setProgress);
     } catch (error) {
       setCopyError(errorText(error, fallback));
       if (error instanceof RequestError && error.status === 401) {
@@ -260,69 +435,77 @@ export default function MusicTransfer() {
     }
   }
 
-  const selectedPlaylist = playlists?.find((playlist) => playlist.id === playlistId);
+  function applyRetryPreview(retry: PreviewResponse) {
+    clearPreview();
+    setPlaylistId(retry.playlist.id);
+    setPreview(retry);
+    rememberTransfer(undefined, retry.previewId);
+  }
+
+  function showBatchTransfer(id: string) {
+    setBatchMode(false);
+    clearPreview();
+    setRestoreId(id);
+    rememberTransfer(id);
+  }
+
+  const selectedPlaylist: SourcePlaylist | undefined = reviewingSavedSongs ? savedSongs : listening ?? playlists?.find((playlist) => playlist.id === playlistId);
   const playlistDetails = selectedPlaylist
-    ? [selectedPlaylist.owner, typeof selectedPlaylist.trackCount === "number" ? `${selectedPlaylist.trackCount} låtar` : undefined].filter(Boolean).join(" · ")
+    ? [selectedPlaylist.owner, typeof selectedPlaylist.trackCount === "number" ? `${selectedPlaylist.trackCount} tracks` : undefined].filter(Boolean).join(" · ")
     : "";
 
   return (
     <>
-      <header className="topbar">
-        <div className="shell topbar-inner">
-          <div className="wordmark">
-            <span className="wordmark-icon" aria-hidden="true"><AudioLines size={21} strokeWidth={2.6} /></span>
-            MusicTransfer
-          </div>
-          {session?.demo && (
-            <div className="demo-badge"><FlaskConical size={15} aria-hidden="true" /> Demoläge</div>
-          )}
-        </div>
-      </header>
+      <a className="skip-link" href="#connections">Skip to transfer</a>
+      <WorkflowHeader active="playlists" demo={session?.demo} />
 
       <main className="shell">
         <section className="hero" aria-labelledby="page-title">
           <div className="hero-copy">
-            <div className="hero-direction">
-              <span className="direction-label" aria-live="polite">
-                <span className={`direction-dot ${reverse ? "apple" : "spotify"}-dot`} />
-                {sourceName}
-                <ArrowRight size={14} aria-label="till" />
-                <span className={`direction-dot ${reverse ? "spotify" : "apple"}-dot`} />
-                {targetName}
-              </span>
-              <button
-                type="button"
-                className="direction-switch"
-                disabled={Boolean(connecting) || previewBusy || copyBusy}
-                onClick={switchDirection}
-              >
-                <ArrowLeftRight size={14} aria-hidden="true" /> Byt riktning
-              </button>
+            <div aria-live="polite"><ProviderRoute direction={direction} /></div>
+            <h1 id="page-title">Take your<br className="hero-break" /> <em>{batchMode ? "playlists with you." : "playlist with you."}</em></h1>
+            <p>Copy playlists between Spotify, Apple Music, SoundCloud, and YouTube Music. Listen to suggested versions before choosing.</p>
+            <div className={`hero-actions ${batchStyles.heroActions}`}>
+              {batchMode ? (
+                <a className="button button-accent" href={batch.started ? "#transfer" : hasPreview ? "#review" : "#playlist"}>
+                  {batch.started ? "View transfer" : hasPreview ? "Review tracks" : "Choose playlists"} <ArrowRight size={17} aria-hidden="true" />
+                </a>
+              ) : progress ? (
+                <a className="button button-accent" href="#transfer">View transfer <ArrowRight size={17} aria-hidden="true" /></a>
+              ) : preview ? (
+                <a className="button button-accent" href="#review">Review tracks <ArrowRight size={17} aria-hidden="true" /></a>
+              ) : session?.demo ? (
+                <>
+                  <button className="button button-accent" type="button" disabled={busy || Boolean(restoreId) || Boolean(restorePreviewId)} onClick={() => void loadPreview({ playlistId: demoExamples[source] }, session)}>
+                    {previewBusy ? <>Opening demo <LoaderCircle size={16} className="spin" aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Try a playlist</>}
+                  </button>
+                  <button className="button button-dark" type="button" disabled={busy || Boolean(restoreId) || Boolean(restorePreviewId)} onClick={() => void openBatchDemo(session)}>
+                    <ListMusic size={16} aria-hidden="true" /> Try multiple playlists
+                  </button>
+                </>
+              ) : (
+                <a className="button button-accent" href={ready ? "#playlist" : "#connections"}>
+                  {ready ? "Choose a playlist" : "Connect your services"} <ArrowRight size={17} aria-hidden="true" />
+                </a>
+              )}
             </div>
-            <h1 id="page-title">Kopiera din <em>spellista.</em></h1>
-            <p>Granska låtträffarna och välj vilka låtar du vill kopiera.</p>
-          </div>
-          <div className="hero-art" aria-hidden="true">
-            <span className="art-sleeve">
-              <span className="sleeve-line" />
-              <span className="sleeve-bars"><i /><i /><i /><i /></span>
-            </span>
-            <span className="art-record"><span className="record-center" /></span>
-            <span className="art-sticker"><ArrowRight size={33} strokeWidth={2.35} /></span>
-            <span className="art-spark art-spark-one">✦</span>
-            <span className="art-spark art-spark-two">✦</span>
           </div>
         </section>
 
+        <WorkflowSteps active={workflowStep} hasPreview={hasPreview} />
+
         <div className="dashboard">
           <div className="workspace">
-            <section className="panel" aria-labelledby="services-title">
-              <div className="section-heading">
-                <span className="step-number" aria-hidden="true">01</span>
-                <div>
-                  <h2 id="services-title">Anslut dina tjänster</h2>
-                  <p>{session?.demo ? "Prova flödet med exempeldata utan att ansluta dina konton." : `Anslut ${sourceName} som källa och ${targetName} som mål.`}</p>
+            <section className="panel" id="connections" aria-labelledby="services-title">
+              <div className="section-heading section-with-action">
+                <span className="section-icon" aria-hidden="true"><Link2 size={20} /></span>
+                <div className="section-name">
+                  <h2 id="services-title">Connect your services</h2>
+                  <p>{session?.demo ? "Connect demo accounts to try a transfer." : "Choose a source and destination for your transfer."}</p>
                 </div>
+                <button type="button" className="button button-quiet direction-switch" disabled={busy} onClick={() => changeDirection(getDirection(target, source))}>
+                  <ArrowLeftRight size={16} aria-hidden="true" /> Reverse direction
+                </button>
               </div>
               {sessionError && (
                 <div className="notice error-notice" role="alert">
@@ -332,12 +515,12 @@ export default function MusicTransfer() {
                     <button className="text-button" type="button" onClick={() => {
                       setSessionError("");
                       setSessionAttempt((attempt) => attempt + 1);
-                    }}>Försök igen</button>
+                    }}>Try again</button>
                   </div>
                 </div>
               )}
               {connectionError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{connectionError}</p>}
-              {appleError && (
+              {includesApple && appleError && (
                 <div className="notice error-notice" role="alert">
                   <CircleAlert size={18} aria-hidden="true" />
                   <div>
@@ -345,32 +528,60 @@ export default function MusicTransfer() {
                     <button className="text-button" type="button" onClick={() => {
                       setAppleError("");
                       setAppleAttempt((attempt) => attempt + 1);
-                    }}>Försök läsa in Apple Music igen</button>
+                    }}>Try loading Apple Music again</button>
                   </div>
                 </div>
               )}
               <div className="service-list">
-                {orderedServices.map(({ provider, name }, index) => {
-                  const connected = provider === "spotify"
-                    ? session?.spotifyConnected && !needsSpotifyWrite
-                    : session?.appleConnected;
+                {([["source", source], ["target", target]] as const).map(([role, provider]) => {
+                  const isSource = role === "source";
+                  const name = providers[provider];
+                  const account = session?.providers[provider];
+                  const connected = account?.connected && (isSource || account.canWrite);
+                  const needsProviderWrite = !isSource && needsWrite;
                   const preparingApple = live && provider === "apple" && !appleReady;
-                  const disabled = !session || Boolean(connecting) || previewBusy || copyBusy || preparingApple;
+                  const disabled = !account?.available || busy || preparingApple;
                   return (
-                    <div className="service-row" key={provider}>
-                      <ServiceIcon provider={provider} />
-                      <div className="service-name"><strong>{name}</strong><span>{index === 0 ? "Källa" : "Mål"}</span></div>
-                      {connected ? (
+                    <div className={`service-row service-${provider}`} key={role}>
+                      <div className="service-main">
+                        <ServiceIcon provider={provider} />
+                        <div className="service-selector">
+                          <label htmlFor={`service-${role}`}>{isSource ? "Source service" : "Destination service"}</label>
+                          <div className="select-shell">
+                            <select
+                              className="select-control"
+                              id={`service-${role}`}
+                              value={provider}
+                              disabled={busy}
+                              onChange={(event) => {
+                                const next = event.target.value;
+                                if (!isProvider(next)) return;
+                                changeDirection(isSource ? getDirection(next, target) : getDirection(source, next));
+                              }}
+                            >
+                              {providerIds.map((option) => (
+                                <option key={option} value={option} disabled={option === (isSource ? target : source)}>
+                                  {providers[option]}{session?.providers[option].available === false ? " (not configured)" : ""}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown size={14} className="select-chevron" aria-hidden="true" />
+                          </div>
+                        </div>
+                      </div>
+                      {account?.available === false ? (
+                        <span className="service-unavailable">Not configured</span>
+                      ) : connected ? (
                         <div className="service-state">
-                          <span className="connection-badge"><Check size={14} aria-hidden="true" /> Ansluten</span>
+                          <span className="connection-badge"><Check size={14} aria-hidden="true" /> Connected</span>
                           {!session?.demo && (
                             <button
                               className="text-button"
                               type="button"
-                              aria-label={`Anslut ${name} igen`}
+                              aria-label={`Connect ${name} again`}
                               disabled={disabled}
                               onClick={() => void connect(provider)}
-                            >{connecting === provider ? "Ansluter…" : "Anslut igen"}</button>
+                            >{connecting === provider ? "Connecting…" : "Reconnect"}</button>
                           )}
                         </div>
                       ) : (
@@ -380,8 +591,8 @@ export default function MusicTransfer() {
                           disabled={disabled}
                           onClick={() => void connect(provider)}
                         >
-                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Ansluter…</> : preparingApple && !appleError ? "Läser in…" : provider === "spotify" && needsSpotifyWrite
-                            ? "Ge Spotify skrivbehörighet" : `Anslut ${name}`}
+                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Connecting…</> : preparingApple && !appleError ? "Loading…" : needsProviderWrite
+                            ? `Grant ${name} write access` : `Connect ${name}`}
                         </button>
                       )}
                     </div>
@@ -390,13 +601,17 @@ export default function MusicTransfer() {
               </div>
             </section>
 
-            <section className="panel" aria-labelledby="playlist-title">
+            <section className="panel" id="playlist" aria-labelledby="playlist-title">
               <div className="section-heading">
-                <span className="step-number" aria-hidden="true">02</span>
+                <span className="section-icon" aria-hidden="true"><ListMusic size={20} /></span>
                 <div>
-                  <h2 id="playlist-title">Välj en spellista</h2>
-                  <p>{reverse ? "Välj en spellista som du kan redigera i ditt Apple Music-bibliotek." : "Välj en spellista som du äger eller samarbetar på."}</p>
+                  <h2 id="playlist-title">{batchMode ? "Choose playlists" : "Choose a playlist"}</h2>
+                  <p>{ready ? `Choose from ${sourceName}.` : "Connect both services to see your playlists."}</p>
                 </div>
+              </div>
+              <div className={`review-filters ${batchStyles.mode}`} role="group" aria-label="Number of playlists">
+                <button className="review-filter" type="button" aria-pressed={!batchMode} disabled={busy} onClick={() => setBatchMode(false)}>One playlist</button>
+                <button className="review-filter" type="button" aria-pressed={batchMode} disabled={busy} onClick={() => setBatchMode(true)}>Multiple playlists</button>
               </div>
               {playlistError && (
                 <div className="notice error-notice" role="alert">
@@ -406,55 +621,134 @@ export default function MusicTransfer() {
                     <button className="text-button" type="button" onClick={() => {
                       setPlaylistError("");
                       setPlaylistAttempt((attempt) => attempt + 1);
-                    }}>Hämta spellistor igen</button>
+                    }}>Reload playlists</button>
                   </div>
                 </div>
               )}
-              <form className="playlist-form" onSubmit={(event) => void loadPreview(event)}>
-                <div className="select-shell playlist-picker">
-                  <ListMusic size={20} aria-hidden="true" className="select-icon" />
-                  <select
-                    className="select-control"
-                    aria-label={`${sourceName}-spellista`}
-                    value={playlistId}
-                    disabled={!ready || !playlists?.length || Boolean(connecting) || previewBusy || copyBusy}
-                    onChange={(event) => {
-                      setPlaylistId(event.target.value);
+              {batchMode ? <>
+                {!playlists && ready && !playlistError && <p className="empty-review" role="status">Loading playlists…</p>}
+                <BatchPicker batch={batch} playlists={playlists} locked={!ready || busy} />
+              </> : <>
+                <form className="playlist-form" onSubmit={submitPreview}>
+                  <div className="select-shell playlist-picker">
+                    <ListMusic size={20} aria-hidden="true" className="select-icon" />
+                    <select
+                      className="select-control"
+                      aria-label={`${sourceName} content`}
+                      value={playlistId}
+                      disabled={!ready || (!playlists?.length && !savedSongs && listeningOptions.length === 0) || busy}
+                      onChange={(event) => {
+                        setPlaylistId(event.target.value);
+                        setSavedSongsDestination("playlist");
+                        clearPreview();
+                      }}
+                    >
+                      <option value="">
+                        {needsWrite ? `Grant ${targetName} write access first` : !ready ? "Connect both services first" : `Choose content from ${sourceName}`}
+                      </option>
+                      {playlists?.map((playlist) => <option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}
+                      {savedSongs && <option value={savedSongs.id}>{savedSongs.name}</option>}
+                      {listeningOptions.length > 0 && <optgroup label="Listening activity">
+                        {listeningOptions.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
+                      </optgroup>}
+                    </select>
+                    <ChevronDown size={17} aria-hidden="true" className="select-chevron" />
+                  </div>
+                  <button className="button button-dark" type="submit" disabled={!ready || !playlistId || busy || needsSavedRead || needsSavedWrite || needsListeningAccess}>
+                    {previewBusy ? <>Finding track matches <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Preview <ArrowRight size={17} aria-hidden="true" /></>}
+                  </button>
+                </form>
+                {reviewingSavedSongs && ready && canSaveToLibrary && (
+                  <fieldset className={batchStyles.libraryOptions} disabled={busy}>
+                    <legend>Save liked tracks</legend>
+                    <label><input type="radio" name="saved-songs-destination" checked={savedSongsDestination === "playlist"} onChange={() => {
+                      setSavedSongsDestination("playlist");
                       clearPreview();
-                    }}
-                  >
-                    <option value="">
-                      {needsSpotifyWrite ? "Ge Spotify skrivbehörighet först" : !ready ? "Anslut båda tjänsterna först" : playlistError ? "Det gick inte att hämta spellistor" : !playlists ? "Hämtar spellistor…" : playlists.length === 0 ? "Inga spellistor att visa" : `Välj en ${sourceName}-spellista`}
-                    </option>
-                    {playlists?.map((playlist) => <option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}
-                  </select>
-                  <ChevronDown size={17} aria-hidden="true" className="select-chevron" />
+                    }} /> In a playlist</label>
+                    <label><input type="radio" name="saved-songs-destination" checked={savedSongsDestination === "library"} onChange={() => {
+                      setSavedSongsDestination("library");
+                      setDestinationId("");
+                      clearPreview();
+                    }} /> Directly to your {targetName} library</label>
+                    {target === "apple" && savedSongsDestination === "library" && <p>Apple Music may take time to confirm that the tracks were added.</p>}
+                  </fieldset>
+                )}
+                {(needsSavedRead || needsSavedWrite) && (
+                  <button className={`button button-outline ${batchStyles.extra}`} type="button" disabled={busy} onClick={() => void connect("spotify", "saved-songs")}>
+                    {needsSavedRead ? "Allow Spotify to read liked tracks" : "Allow Spotify to save tracks"}
+                  </button>
+                )}
+                {needsListeningAccess && listening && (
+                  <button className={`button button-outline ${batchStyles.extra}`} type="button" disabled={busy} onClick={() => void connect("spotify", listening.intent)}>
+                    {listening.intent === "recently-played" ? "Allow Spotify to read recently played tracks" : "Allow Spotify to read top tracks"}
+                  </button>
+                )}
+                {targetReady && !(reviewingSavedSongs && savedSongsDestination === "library") && (
+                  <DestinationSelect key={`${direction}:${ready}`} direction={direction} disabled={busy} value={destinationId} targetOnly={!ready} onChange={(id) => {
+                    setDestinationId(id);
+                    clearPreview();
+                  }} />
+                )}
+                <div className={batchStyles.extra}>
+                  <TrackCsvImport disabled={!targetReady || busy} onImport={(input) => loadPreview(input)} />
                 </div>
-                <button className="button button-dark" type="submit" disabled={!ready || !playlistId || Boolean(connecting) || previewBusy || copyBusy}>
-                  {previewBusy ? <>Söker låtträffar <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Förhandsgranska <ArrowRight size={17} aria-hidden="true" /></>}
-                </button>
-              </form>
-              {playlistDetails && <p className="playlist-meta">{playlistDetails}</p>}
-              {previewError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{previewError}</p>}
+                {selectedPlaylist && !preview && (
+                  <div className="playlist-selection">
+                    <PlaylistCover playlist={selectedPlaylist} />
+                    <div><strong>{selectedPlaylist.name}</strong>{playlistDetails && <span>{playlistDetails}</span>}</div>
+                  </div>
+                )}
+                {previewError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{previewError}</p>}
+                {restorePreviewId && previewError && (
+                  <button className="button button-outline" type="button" onClick={() => {
+                    setPreviewError("");
+                    setRestoreAttempt((attempt) => attempt + 1);
+                  }}>Reload saved preview</button>
+                )}
+              </>}
             </section>
 
-            {preview && <PreviewTracks preview={preview} locked={!ready || Boolean(connecting) || copyBusy || Boolean(result)} onSelect={selectCandidate} />}
+            {batchMode ? <BatchReview batch={batch} locked={!ready || busy} /> : preview && (
+              <PreviewTracks
+                key={preview.previewId}
+                preview={preview}
+                locked={!copyReady || busy || Boolean(progress)}
+                onSelect={selectCandidate}
+                onSearch={searchCatalog}
+                onChooseMatch={chooseSearchMatch}
+              />
+            )}
           </div>
 
-          <div className="sidebar">
-            <TransferSummary
-              preview={preview}
-              result={result}
-              busy={copyBusy}
-              blocked={!ready || Boolean(connecting)}
-              error={copyError}
-              copy={() => void copyPlaylist()}
-              demo={session?.demo ?? false}
-              targetName={targetName}
-            />
+          <div className="sidebar" id="transfer">
+            {batchMode ? (
+              <BatchSummary batch={batch} direction={direction} targetName={targetName} locked={!ready || busy} openTransfer={showBatchTransfer} />
+            ) : (
+              <TransferSummary
+                preview={preview}
+                progress={progress}
+                busy={copyBusy}
+                blocked={!copyReady || Boolean(connecting)}
+                error={copyError}
+                copy={() => void copyPlaylist()}
+                demo={session?.demo ?? false}
+                targetName={targetName}
+                direction={direction}
+                onRetry={applyRetryPreview}
+              />
+            )}
+            {!batchMode && restoreId && !progress && copyError && (
+              <button className="button button-outline" type="button" disabled={!session} onClick={() => {
+                setCopyError("");
+                setRestoreAttempt((attempt) => attempt + 1);
+              }}>Reload saved status</button>
+            )}
+            <Link className="button button-quiet" href="/history">View transfer history</Link>
             <div className="privacy-note">
               <span aria-hidden="true"><LockKeyhole size={17} /></span>
-              <p>Vi läser källspellistan i {sourceName} och kopierar låtreferenser till {targetName}.</p>
+              <p>{!batchMode && (preview?.targetOnly || progress?.targetOnly)
+                ? "The original CSV file is still on your device."
+                : batchMode ? `Your original playlists remain on ${sourceName}.` : `Your original playlist remains on ${sourceName}.`}</p>
             </div>
           </div>
         </div>
@@ -462,7 +756,7 @@ export default function MusicTransfer() {
         <footer className="footer">
           <Disc3 size={17} aria-hidden="true" />
           <span>MusicTransfer</span>
-          <a href="#page-title" aria-label="Till sidans början"><ArrowUp size={16} aria-hidden="true" /></a>
+          <a href="#page-title" aria-label="Back to top"><ArrowUp size={16} aria-hidden="true" /></a>
         </footer>
       </main>
     </>

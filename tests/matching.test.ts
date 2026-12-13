@@ -121,6 +121,20 @@ test("does not offer unrelated catalog results", () => {
   });
 });
 
+test("ranks a close title from the same artist below a recognized version and leaves both unselected", () => {
+  const close = track("close", {
+    title: "Moln över havet igen (Akustisk)",
+    previewUrl: "/previews/close.mp3",
+  });
+  const unrelated = { ...close, id: "another-artist", artist: "Havsbandet" };
+  const live = track("live", { title: "Moln över havet (Live)", durationMs: 223_000 });
+
+  assert.deepEqual(matchTrack(source, [close, unrelated, live]), {
+    status: "uncertain",
+    candidates: [live, close],
+    selectedId: null,
+  });
+});
 test("counts repeated candidate IDs as one option without changing the candidate list", () => {
   const best = track("best");
   const candidates = Object.freeze([best, best]);
