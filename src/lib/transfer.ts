@@ -59,7 +59,7 @@ function isTransferItem(selection: unknown): selection is TransferItem {
 }
 
 export function prepareTransfer(rows: PreviewRow[], selections: unknown): TransferItem[] {
-  const invalid = () => new AppError("Låtvalen stämmer inte med förhandsgranskningen.");
+  const invalid = () => new AppError("The track selections do not match the preview.");
   if (!Array.isArray(selections) || selections.length !== rows.length) throw invalid();
 
   const selectedByPosition = new Map<number, string | null>();
@@ -85,14 +85,14 @@ export function startTransfer(
   const requested = items.filter((item): item is SelectedTrack => item.trackId !== null);
   if (existing) {
     if (JSON.stringify(requested) !== JSON.stringify(existing.requestedTracks ?? existing.tracks)) {
-      throw new AppError("En kopiering har redan startats med andra låtval.", 409);
+      throw new AppError("A transfer has already started with different track selections.", 409);
     }
     return existing;
   }
 
   const present = new Set(options?.presentPositions);
   const tracks = options ? requested.filter(({ position }) => !present.has(position)) : requested;
-  if (tracks.length === 0 && present.size === 0) throw new AppError("Välj minst en låt att kopiera.");
+  if (tracks.length === 0 && present.size === 0) throw new AppError("Select at least one track to copy.");
   return {
     tracks,
     skipped: items.length - requested.length,
@@ -157,7 +157,7 @@ export async function performTransferWrite(
   }
 }
 
-const unconfirmedMessage = "Måltjänsten bekräftade inte skrivningen. Kontrollera spellistan där innan du startar en ny kopiering.";
+const unconfirmedMessage = "The destination did not confirm the write. Check the playlist there before starting another transfer.";
 
 export function transferProgress(preview: PreviewResponse, job: TransferJob, now = Date.now()): TransferProgress {
   const { state } = job;

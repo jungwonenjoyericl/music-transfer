@@ -35,7 +35,7 @@ function credentials() {
   const clientId = process.env.YOUTUBE_CLIENT_ID;
   const clientSecret = process.env.YOUTUBE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw new AppError("YouTube Music är inte konfigurerat. Kontrollera serverns miljövariabler.", 503);
+    throw new AppError("YouTube Music is not configured. Check the server environment variables.", 503);
   }
   return { clientId, clientSecret };
 }
@@ -99,7 +99,7 @@ export async function getYouTubeConnection() {
 
 export async function requireYouTubeSession(): Promise<YouTubeSession> {
   const session = await getYouTubeSession();
-  if (!session) throw new AppError("Anslut till YouTube Music först.", 401);
+  if (!session) throw new AppError("Connect YouTube Music first.", 401);
   return session;
 }
 
@@ -154,17 +154,17 @@ async function requestToken(params: URLSearchParams): Promise<YouTubeTokenRespon
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new AppError("Det gick inte att nå Google. Försök igen.", 502);
+    throw new AppError("Google could not be reached. Try again.", 502);
   }
 
   const token = (await response.json().catch(() => null)) as (YouTubeTokenResponse & { error?: string }) | null;
   if (params.get("grant_type") === "refresh_token" && token?.error === "invalid_grant") {
     await clearYouTubeSession();
-    throw new AppError("YouTube Music-anslutningen har upphört. Anslut tjänsten igen.", 401);
+    throw new AppError("The YouTube Music connection has expired. Reconnect the service.", 401);
   }
   if (!response.ok || !token || typeof token.access_token !== "string" || !token.access_token
     || !Number.isFinite(token.expires_in) || token.expires_in <= 0) {
-    throw new AppError("Google kunde inte slutföra anslutningen. Försök igen.", 502);
+    throw new AppError("Google could not complete the connection. Try again.", 502);
   }
   return token;
 }
@@ -178,10 +178,10 @@ export async function exchangeYouTubeCode(code: string, direction: TransferDirec
   }));
   const canWrite = tokenCanWrite(token.scope);
   if (wantsWrite(direction) ? !canWrite : !canWrite && !token.scope?.split(/\s+/).includes(readScope)) {
-    throw new AppError("Google gav inte den behörighet som YouTube Music behöver.", 403);
+    throw new AppError("Google did not grant the permissions required by YouTube Music.", 403);
   }
   if (typeof token.refresh_token !== "string" || !token.refresh_token) {
-    throw new AppError("Google skickade ingen uppdateringstoken. Anslut YouTube Music igen.", 502);
+    throw new AppError("Google did not return a refresh token. Reconnect YouTube Music.", 502);
   }
   return { ...token, refresh_token: token.refresh_token };
 }
@@ -201,7 +201,7 @@ export async function saveYouTubeConnection(token: YouTubeTokenResponse & { refr
 export async function refreshYouTubeSession(session: YouTubeSession): Promise<YouTubeSession> {
   return withSyncRotation(sessionCookie, async () => {
     const current = await getYouTubeSession();
-    if (!current) throw new AppError("Anslutningen har upphört. Anslut tjänsten igen.", 401);
+    if (!current) throw new AppError("The connection has expired. Reconnect the service.", 401);
     if (current.accessToken !== session.accessToken) return current;
     const token = await requestToken(new URLSearchParams({
       grant_type: "refresh_token",

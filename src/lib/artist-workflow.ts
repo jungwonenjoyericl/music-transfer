@@ -26,7 +26,7 @@ export interface ArtistJob {
 
 type ArtistEntry = StoredPreview<ArtistDraft, ArtistJob>;
 type ActiveJob = ArtistJob & { state: Extract<ArtistState, { status: "running" }> };
-const unconfirmed = "Tjänsten bekräftade inte följningen. Kontrollera profilen i måltjänsten innan du försöker igen.";
+const unconfirmed = "The service did not confirm the follow. Check the destination profile before trying again.";
 
 let store: PreviewStore<ArtistDraft, ArtistJob> | undefined;
 
@@ -80,7 +80,7 @@ export async function generateArtistDraft(
 }
 
 function artistSelections(preview: ArtistDraft, selections: unknown): (string | null)[] {
-  const invalid = () => new AppError("Artistvalen stämmer inte med förhandsgranskningen.", 400);
+  const invalid = () => new AppError("The artist selections do not match the preview.", 400);
   if (!Array.isArray(selections) || selections.length !== preview.rows.length) throw invalid();
 
   const byPosition = new Map<number, string | null>();
@@ -101,11 +101,11 @@ export function confirmArtistTransfer(preview: ArtistDraft, selections: unknown,
   const selectedIds = artistSelections(preview, selections);
   if (existing) {
     if (JSON.stringify(selectedIds) !== JSON.stringify(existing.selections)) {
-      throw new AppError("Överföringen har redan startats med andra artistval.", 409);
+      throw new AppError("The transfer has already started with different artist selections.", 409);
     }
     return existing;
   }
-  if (!selectedIds.some((id) => id !== null)) throw new AppError("Välj minst en artist att överföra.");
+  if (!selectedIds.some((id) => id !== null)) throw new AppError("Select at least one artist to transfer.");
 
   const seen = new Set<string>();
   const alreadyFollowing = new Set(preview.followingIds);
@@ -114,7 +114,7 @@ export function confirmArtistTransfer(preview: ArtistDraft, selections: unknown,
     const base = { position, name: artist.name, target };
     if (!target) return { ...base, outcome: "skipped" };
     if (alreadyFollowing.has(target.id)) return { ...base, outcome: "already-followed" };
-    if (seen.has(target.id)) return { ...base, outcome: "skipped", message: "Profilen valdes redan för en annan rad." };
+    if (seen.has(target.id)) return { ...base, outcome: "skipped", message: "The profile has already been selected for another row." };
     seen.add(target.id);
     return { ...base, outcome: "pending" };
   });
@@ -143,7 +143,7 @@ export async function performArtistWrite(
   direction: TransferDirection,
 ): Promise<ArtistJob> {
   const row = job.rows.find(({ position }) => position === job.state.position);
-  if (!row?.target) throw new AppError("Artistvalet kunde inte läsas.", 500);
+  if (!row?.target) throw new AppError("The artist selection could not be read.", 500);
 
   try {
     await target.follow(row.target.id);
@@ -161,7 +161,7 @@ export async function performArtistWrite(
 
 export function artistProgress(entry: ArtistEntry, now = Date.now()): ArtistProgress {
   const { data, transfer } = entry;
-  if (!transfer) throw new AppError("Artistöverföringen har inte startat.", 404);
+  if (!transfer) throw new AppError("The artist transfer has not started.", 404);
   const job = transfer.state.status === "running" && transfer.state.expiresAt <= now
     ? finishRow({ ...transfer, state: transfer.state }, "unconfirmed", unconfirmed)
     : transfer;

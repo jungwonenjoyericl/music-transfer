@@ -129,7 +129,7 @@ test("transfer history lists started jobs for the original browser and survives 
   assert.deepEqual(await request("/api/history"), emptyHistory);
   const page = await fetch(origin + "/history", { signal: AbortSignal.timeout(5000) });
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Kopieringshistorik/);
+  assert.match(await page.text(), /Transfer history/);
   const preview = await request("/api/preview", { playlistId: "kvallsskiftet", direction: "spotify-to-apple" });
   assert.deepEqual(await request("/api/history"), emptyHistory);
 
@@ -167,7 +167,7 @@ test("demo HTTP workflows between Spotify and Apple Music, including manual matc
     const statusPath = `/api/transfer?previewId=${previewId}`;
     await request("/api/transfer", { previewId }, 404);
     assert.deepEqual(rows.map(({ position }) => position), Array.from({ length: rows.length }, (_, position) => position));
-    const suggested = rows.find((row) => row.track.title === "Där vi väntar");
+    const suggested = rows.find((row) => row.track.title === "Where We Wait");
     assert.equal(suggested.status, "uncertain");
     assert.equal(suggested.selectedId, null);
     const [closest] = suggested.candidates;
@@ -217,7 +217,7 @@ test("demo HTTP workflows between Spotify and Apple Music, including manual matc
     const partialResult = await finish(request, pending);
     assert.equal(partialResult.copied, 4);
     assert.equal(partialResult.failed, 2);
-    assert.deepEqual(partialResult.failures.map(({ title }) => title), ["Blå timmen", "Blå timmen"]);
+    assert.deepEqual(partialResult.failures.map(({ title }) => title), ["Blue Hour", "Blue Hour"]);
   }
 });
 
@@ -257,7 +257,7 @@ test("demo transfers to and from SoundCloud and YouTube Music use only the selec
         assert.ok(rows.every(({ track }) => track.id.startsWith(`${source}-`)));
         assert.ok(rows.flatMap(({ candidates }) => candidates).every(({ id }) => id.startsWith(`${target}-`)));
 
-        const suggested = rows.find(({ track }) => track.title === "Där vi väntar");
+        const suggested = rows.find(({ track }) => track.title === "Where We Wait");
         assert.ok(suggested);
         assert.equal(suggested.status, "uncertain");
         assert.equal(suggested.selectedId, null);
@@ -291,18 +291,18 @@ test("CSV migrations need only a destination account and export unresolved origi
   const { origin } = await demoServer(context);
   const request = demoClient(origin);
   const direction = "spotify-to-apple";
-  const upload = { direction, name: "Från fil", csv: [
+  const upload = { direction, name: "From File", csv: [
     "title,artist,duration_ms",
-    "Fönster mot gården,Signe Väst,218000",
-    "Så nära,Alva Jun,204000",
-    "=1+1,Exempel,",
-    "Fönster mot gården,Signe Väst,218000",
+    "Window to the Courtyard,Signe Väst,218000",
+    "So Close,Alva Jun,204000",
+    "=1+1,Example,",
+    "Window to the Courtyard,Signe Väst,218000",
   ].join("\n") };
 
   await request("/api/preview", upload, 401);
   await connect(request, ["apple"]);
   assert.equal((await request("/api/session")).providers.spotify.connected, false);
-  await request("/api/preview", { ...upload, csv: "song,album\nLåt,Album" }, 400);
+  await request("/api/preview", { ...upload, csv: "song,album\nTrack,Album" }, 400);
 
   const preview = await request("/api/preview", upload);
   assert.equal(preview.playlist.name, upload.name);
@@ -318,9 +318,9 @@ test("CSV migrations need only a destination account and export unresolved origi
   const history = await request("/api/history");
   assert.ok(history.transfers.some(({ progress }) => progress.previewId === preview.previewId));
   const unresolved = await request(`${exportPath}&scope=unresolved`);
-  assert.match(unresolved, /"Så nära","Alva Jun"/u);
-  assert.match(unresolved, /"'=1\+1","Exempel"/u);
-  assert.doesNotMatch(unresolved, /Fönster mot gården/u);
+  assert.match(unresolved, /"So Close","Alva Jun"/u);
+  assert.match(unresolved, /"'=1\+1","Example"/u);
+  assert.doesNotMatch(unresolved, /Window to the Courtyard/u);
 
   const backup = await request(exportPath);
   const restored = await request("/api/preview", { ...upload, csv: backup });
@@ -338,8 +338,8 @@ test("demo migrates saved songs to a supported library or a named playlist", { t
   assert.equal(session.providers.youtube.savedSongsCanSave, false);
 
   for (const migration of [
-    { source: "spotify", direction: "spotify-to-apple", sourceName: "Gillade låtar", destination: "library", name: "Gillade låtar" },
-    { source: "apple", direction: "apple-to-youtube", sourceName: "Bibliotekslåtar", name: "Liked Songs" },
+    { source: "spotify", direction: "spotify-to-apple", sourceName: "Liked tracks", destination: "library", name: "Liked tracks" },
+    { source: "apple", direction: "apple-to-youtube", sourceName: "Library tracks", name: "Liked Songs" },
   ]) {
     const { direction, sourceName, source, destination, name } = migration;
     const { savedSongs } = await request(`/api/playlists?direction=${direction}`);
@@ -415,7 +415,7 @@ test("scheduled sync runs without a browser after restart, reviews matches, and 
   await connect(otherBrowser);
   const page = await fetch(origin + "/sync", { signal: AbortSignal.timeout(5000) });
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Synka spellistor/);
+  assert.match(await page.text(), /Sync playlists/);
 
   const direction = "spotify-to-apple";
   const choices = await request(`/api/sync?direction=${direction}`);
@@ -447,7 +447,7 @@ test("scheduled sync runs without a browser after restart, reviews matches, and 
   const { previewId } = await request("/api/sync", { action: "review", id: schedule.id });
   const preview = await request(`/api/preview?previewId=${previewId}`);
   assert.equal(preview.destination.id, "studiofavoriter");
-  assert.deepEqual(preview.rows.map(({ track }) => track.title), ["Så nära", "Hemväg"]);
+  assert.deepEqual(preview.rows.map(({ track }) => track.title), ["So Close", "On the Way Home"]);
   assert.ok(preview.rows.every(({ selectedId }) => selectedId === null));
   const selections = preview.rows.map(({ position, candidates }) => ({ position, trackId: position === 0 ? candidates[0].id : null }));
   const result = await finish(request, await request("/api/transfer", { previewId, selections }));
@@ -482,7 +482,7 @@ test("saved albums require an edition choice and restore results after restart",
   await connect(request);
   const page = await fetch(`${origin}/albums`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Överför sparade album/);
+  assert.match(await page.text(), /Transfer saved albums/);
   const otherBrowser = demoClient(origin);
   await connect(otherBrowser);
 
@@ -493,13 +493,13 @@ test("saved albums require an edition choice and restore results after restart",
     const { kind, preview, result } = await request("/api/albums", { direction, albumId: albums[0].id });
     assert.equal(kind, "album");
     assert.equal(result, undefined);
-    assert.deepEqual(preview.candidates.map(({ title, trackCount }) => [title, trackCount]), [["Stilla rum", 2], ["Stilla rum (Deluxe)", 3]]);
+    assert.deepEqual(preview.candidates.map(({ title, trackCount }) => [title, trackCount]), [["Quiet Rooms", 2], ["Quiet Rooms (Deluxe)", 3]]);
     const reviewPath = "/api/albums/transfer";
     const statusPath = `${reviewPath}?previewId=${preview.previewId}`;
     await otherBrowser(statusPath, undefined, 409);
     await request(reviewPath, { previewId: preview.previewId }, 400);
     await request(reviewPath, { previewId: preview.previewId, albumId: `${target}-over-taken` }, 400);
-    const search = await request(reviewPath, { previewId: preview.previewId, query: "Stilla rum deluxe" });
+    const search = await request(reviewPath, { previewId: preview.previewId, query: "Quiet Rooms Deluxe" });
     assert.equal(search.preview.candidates.length, 1);
     const confirm = { previewId: preview.previewId, albumId: search.preview.candidates[0].id };
     const saved = await request(reviewPath, confirm);
@@ -507,7 +507,7 @@ test("saved albums require an edition choice and restore results after restart",
     await restart();
     assert.deepEqual(await request(statusPath), saved);
     assert.deepEqual(await request(reviewPath, confirm), saved);
-    await request(reviewPath, { previewId: preview.previewId, query: "Stilla rum" }, 409);
+    await request(reviewPath, { previewId: preview.previewId, query: "Quiet Rooms" }, 409);
   }
 });
 
@@ -522,8 +522,8 @@ test("albums become reviewable playlists on SoundCloud and YouTube Music", async
     const { kind, previewId } = await request("/api/albums", { direction, albumId: `${source}-over-taken` });
     assert.equal(kind, "playlist");
     const draft = await request(`/api/preview?previewId=${previewId}`);
-    assert.equal(draft.playlist.name, "Över taken");
-    assert.deepEqual(draft.rows.map(({ track }) => track.title), ["Silverlinjen", "Ingen sover än"]);
+    assert.equal(draft.playlist.name, "Above the Rooftops");
+    assert.deepEqual(draft.rows.map(({ track }) => track.title), ["Silver Line", "Still Awake"]);
     assert.equal(draft.rows[1].selectedId, null);
     const selections = draft.rows.map(({ position, selectedId, candidates }) => ({ position, trackId: selectedId ?? candidates[0].id }));
     assert.equal((await finish(request, await request("/api/transfer", { previewId, selections }))).copied, 2);
@@ -538,15 +538,15 @@ test("recent plays and Spotify top tracks use playlist review and CSV export", a
   await request("/api/preview", { direction: "apple-to-spotify", playlistId: "top-tracks-long" }, 400);
   for (const direction of ["spotify-to-apple", "apple-to-spotify"]) {
     const draft = await request("/api/preview", { direction, playlistId: "recently-played" });
-    assert.equal(draft.playlist.name, "Nyligen spelade");
+    assert.equal(draft.playlist.name, "Recently played");
     assert.equal(draft.rows[0].track.id, draft.rows[3].track.id);
     const csv = await request(`/api/transfer/export?previewId=${draft.previewId}`);
-    assert.match(csv, /Efter regnet/u);
+    assert.match(csv, /After the Rain/u);
     const selections = draft.rows.map(({ position, selectedId }) => ({ position, trackId: selectedId }));
     const result = await finish(request, await request("/api/transfer", { previewId: draft.previewId, selections }));
     assert.equal(result.copied, 4);
   }
-  for (const [period, firstTitle] of [["short", "Så nära"], ["medium", "Silverlinjen"], ["long", "Mellan två städer"]]) {
+  for (const [period, firstTitle] of [["short", "So Close"], ["medium", "Silver Line"], ["long", "Between Two Cities"]]) {
     const draft = await request("/api/preview", { direction: "spotify-to-youtube", playlistId: `top-tracks-${period}` });
     assert.equal(draft.rows[0].track.title, firstTitle);
   }

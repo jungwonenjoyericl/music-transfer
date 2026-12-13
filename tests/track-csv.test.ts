@@ -41,14 +41,14 @@ test("CSV downloads escape spreadsheet formulas while retaining lyrics beginning
 
 test("CSV imports reject unrecognized headings, malformed rows and excessive files", () => {
   const examples = [
-    ["title,artist", /inga låtar/u],
-    ["song,album\nLåt,Album", /titel och artist/u],
-    ['title,artist\n"Misslyckad,Artist', /citattecken.*rad 2/u],
-    ['title,artist\n"Låt"suffix,Artist', /citattecknen.*rad 2/u],
-    ["title,artist\nLåt,Artist,Album", /Rad 2 har fler värden/u],
-    ["title,artist\n,Artist", /Låttiteln saknas på rad 2/u],
-    ["title,artist,duration_ms\nLåt,Artist,1e3", /millisekunder.*rad 2/u],
-    ["title,artist,isrc\nLåt,Artist,wrong", /ISRC.*rad 2/u],
+    ["title,artist", /no tracks/u],
+    ["song,album\nTrack,Album", /title and artist/u],
+    ['title,artist\n"Misslyckad,Artist', /quotation mark.*row 2/u],
+    ['title,artist\n"Låt"suffix,Artist', /quotation marks.*row 2/u],
+    ["title,artist\nLåt,Artist,Album", /Row 2 has more values/u],
+    ["title,artist\n,Artist", /The track title is missing on row 2/u],
+    ["title,artist,duration_ms\nLåt,Artist,1e3", /milliseconds.*row 2/u],
+    ["title,artist,isrc\nLåt,Artist,wrong", /ISRC.*row 2/u],
     ["title,artist\n" + "ä".repeat(trackCsvMaxBytes / 2), /2 MB/u],
   ] as const;
   for (const [csv, message] of examples) {

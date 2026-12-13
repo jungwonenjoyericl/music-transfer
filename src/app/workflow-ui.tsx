@@ -12,14 +12,14 @@ export function WorkflowHeader({ active, demo }: { active: "playlists" | "albums
           <span className="wordmark-icon" aria-hidden="true"><AudioLines size={21} strokeWidth={2.6} /></span>
           MusicTransfer
         </Link>
-        <nav className="workflow-tabs" aria-label="Typ av överföring">
-          <Link href="/" aria-current={active === "playlists" ? "page" : undefined}><ListMusic size={15} aria-hidden="true" /> Spellistor</Link>
-          <Link href="/albums" aria-current={active === "albums" ? "page" : undefined}><Disc3 size={15} aria-hidden="true" /> Album</Link>
-          <Link href="/artists" aria-current={active === "artists" ? "page" : undefined}><UsersRound size={15} aria-hidden="true" /> Följda artister</Link>
-          <Link href="/history" aria-current={active === "history" ? "page" : undefined}><History size={15} aria-hidden="true" /> Historik</Link>
-          <Link href="/sync" aria-current={active === "sync" ? "page" : undefined}><RefreshCw size={15} aria-hidden="true" /> Synk</Link>
+        <nav className="workflow-tabs" aria-label="Transfer type">
+          <Link href="/" aria-current={active === "playlists" ? "page" : undefined}><ListMusic size={15} aria-hidden="true" /> Playlists</Link>
+          <Link href="/albums" aria-current={active === "albums" ? "page" : undefined}><Disc3 size={15} aria-hidden="true" /> Albums</Link>
+          <Link href="/artists" aria-current={active === "artists" ? "page" : undefined}><UsersRound size={15} aria-hidden="true" /> Followed artists</Link>
+          <Link href="/history" aria-current={active === "history" ? "page" : undefined}><History size={15} aria-hidden="true" /> History</Link>
+          <Link href="/sync" aria-current={active === "sync" ? "page" : undefined}><RefreshCw size={15} aria-hidden="true" /> Sync</Link>
         </nav>
-        {demo && <div className="demo-badge"><i aria-hidden="true" /> Demoläge</div>}
+        {demo && <div className="demo-badge"><i aria-hidden="true" /> Demo mode</div>}
       </div>
     </header>
   );
@@ -45,8 +45,8 @@ export function ServiceIcon({ provider }: { provider: Provider }) {
 export function ProviderRoute({ direction, targetOnly }: { direction: TransferDirection; targetOnly?: boolean }) {
   const { source, target, sourceName, targetName } = directions[direction];
   return (
-    <div className="provider-route" role="group" aria-label={`Från ${targetOnly ? "CSV-fil" : sourceName} till ${targetName}`}>
-      <span>{targetOnly ? "CSV-fil" : <><ServiceIcon provider={source} /> {sourceName}</>}</span>
+    <div className="provider-route" role="group" aria-label={`From ${targetOnly ? "CSV file" : sourceName} to ${targetName}`}>
+      <span>{targetOnly ? "CSV file" : <><ServiceIcon provider={source} /> {sourceName}</>}</span>
       <ArrowRight size={16} aria-hidden="true" />
       <span><ServiceIcon provider={target} /> {targetName}</span>
     </div>
@@ -74,15 +74,15 @@ export function PlaylistCover({ playlist }: { playlist: SourcePlaylist }) {
 }
 
 const steps = [
-  { title: "Anslutningar", id: "connections", Icon: Link2 },
-  { title: "Spellista", id: "playlist", Icon: ListMusic },
-  { title: "Granska", id: "review", Icon: Headphones },
-  { title: "Kopiera", id: "transfer", Icon: Send },
+  { title: "Connections", id: "connections", Icon: Link2 },
+  { title: "Playlist", id: "playlist", Icon: ListMusic },
+  { title: "Review", id: "review", Icon: Headphones },
+  { title: "Copy", id: "transfer", Icon: Send },
 ] as const;
 
 export function WorkflowSteps({ active, hasPreview }: { active: number; hasPreview: boolean }) {
   return (
-    <nav className="workflow-nav" aria-label="Överföringens steg">
+    <nav className="workflow-nav" aria-label="Transfer steps">
       <ol>
         {steps.map(({ title, id, Icon }, index) => {
           const current = index === active;

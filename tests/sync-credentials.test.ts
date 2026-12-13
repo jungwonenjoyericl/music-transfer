@@ -65,5 +65,5 @@ test("isolates encrypted scheduled grants and shares a coordinated refresh betwe
   assert.equal(inSyncBackground(), false);
 
   process.env.MUSIC_TRANSFER_SYNC_KEY = "cd".repeat(32);
-  assert.throws(() => withSyncGrants(ids, async () => undefined), /Förnya anslutningarna/);
+  assert.throws(() => withSyncGrants(ids, async () => undefined), /Renew the connections/);
 });

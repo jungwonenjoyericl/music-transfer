@@ -104,13 +104,13 @@ class SyncStore {
         SELECT COUNT(*) FROM playlist_syncs WHERE browser_id = ?
       ) < 20 ON CONFLICT DO NOTHING
     `).run(id, browserId, account, JSON.stringify(definition), JSON.stringify(state), JSON.stringify(grantIds), nextSyncAt(definition, now), now, now + syncOwnershipMs, browserId);
-    if (!outcome.changes) throw new AppError("Synken finns redan eller gränsen på 20 scheman har nåtts.", 409);
+    if (!outcome.changes) throw new AppError("This sync already exists or the 20-schedule limit has been reached.", 409);
     return this.read(id, browserId);
   }
 
   read(id: string, browserId: string): SyncSchedule {
     const row = this.database.prepare("SELECT * FROM playlist_syncs WHERE id = ? AND browser_id = ?").get(id, browserId);
-    if (!row) throw new AppError("Synken finns inte i den här webbläsaren.", 404);
+    if (!row) throw new AppError("This sync is unavailable in this browser.", 404);
     return decode(row);
   }
 
@@ -146,7 +146,7 @@ class SyncStore {
     const outcome = this.database.prepare(`
       UPDATE playlist_syncs SET state = ?, lease_until = ? WHERE id = ? AND lease = ? AND lease_until > ?
     `).run(JSON.stringify(state), now + leaseMs, claim.id, claim.lease, now);
-    if (!outcome.changes) throw new AppError("En annan process har tagit över synken.", 409);
+    if (!outcome.changes) throw new AppError("Another process took over the sync.", 409);
     claim.state = state;
   }
 
@@ -162,7 +162,7 @@ class SyncStore {
     const outcome = this.database.prepare(`
       UPDATE playlist_syncs SET enabled = ?, next_run_at = ? WHERE id = ? AND browser_id = ? AND lease_until <= ?
     `).run(Number(enabled), nextSyncAt(schedule.definition), schedule.id, schedule.browserId, Date.now());
-    if (!outcome.changes) throw new AppError("Vänta tills synken är klar innan du ändrar schemat.", 409);
+    if (!outcome.changes) throw new AppError("Wait for the sync to finish before changing the schedule.", 409);
   }
 
   reconnect(schedule: SyncSchedule, grantIds: string[]): void {
@@ -171,13 +171,13 @@ class SyncStore {
         state = json_remove(state, '$.message', '$.reconnect')
       WHERE id = ? AND browser_id = ? AND lease_until <= ?
     `).run(JSON.stringify(grantIds), Date.now(), schedule.id, schedule.browserId, Date.now());
-    if (!outcome.changes) throw new AppError("Vänta tills synken är klar innan du förnyar anslutningarna.", 409);
+    if (!outcome.changes) throw new AppError("Wait for the sync to finish before renewing the connections.", 409);
   }
 
   remove(schedule: SyncSchedule): void {
     const outcome = this.database.prepare(`DELETE FROM playlist_syncs WHERE id = ? AND browser_id = ? AND lease_until <= ?`)
       .run(schedule.id, schedule.browserId, Date.now());
-    if (!outcome.changes) throw new AppError("Vänta tills synken är klar innan du tar bort schemat.", 409);
+    if (!outcome.changes) throw new AppError("Wait for the sync to finish before deleting the schedule.", 409);
   }
 }
 

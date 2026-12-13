@@ -119,14 +119,14 @@ export function CandidatePreview({
           <button
             type="button"
             className="audio-toggle"
-            aria-label={`${playing ? "Pausa" : "Spela"} förhandsklipp av ${trackName}`}
+            aria-label={`${playing ? "Pause" : "Play"} preview of ${trackName}`}
             onClick={toggleAudio}
           >
             {playing ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
           </button>
           <div className="audio-timeline">
             <label htmlFor={`clip-${playbackId}`}>
-              {playing ? "Spelar förhandsklipp" : "Förhandsklipp"}
+              {playing ? "Playing preview" : "Preview"}
               {length > 0 && <span>{durationLabel(Math.floor(elapsed) * 1000)} / {durationLabel(length * 1000)}</span>}
             </label>
             <input
@@ -138,7 +138,7 @@ export function CandidatePreview({
               value={elapsed}
               style={{ "--played": `${length > 0 ? Math.min(100, elapsed / length * 100) : 0}%` } as CSSProperties}
               disabled={length === 0}
-              aria-label={`Spola i förhandsklipp av ${track.title}`}
+              aria-label={`Seek within preview of ${track.title}`}
               onChange={(event) => {
                 if (!audioRef.current) return;
                 const next = event.target.valueAsNumber;
@@ -158,32 +158,32 @@ export function CandidatePreview({
             onClick={() => playback.toggleEmbed(playbackId)}
           >
             {embedOpen ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-            {embedOpen ? `Stäng ${embed.name}-spelaren` : `Lyssna i ${embed.name}-spelaren`}
+            {embedOpen ? `Close ${embed.name} player` : `Listen on ${embed.name} player`}
           </button>
         )}
         {selected ? (
-          <span className="candidate-selected" role="status"><Check size={15} aria-hidden="true" /> Vald till spellistan</span>
+          <span className="candidate-selected" role="status"><Check size={15} aria-hidden="true" /> Selected for playlist</span>
         ) : (
           <button type="button" className="button button-accent" disabled={locked} onClick={onChoose}>
-            Välj till spellistan
+            Select for playlist
           </button>
         )}
         {track.providerUrl && (
           <a className="text-button candidate-link" href={track.providerUrl} target="_blank" rel="noreferrer">
-            Öppna i {targetName} <ArrowUpRight size={13} aria-hidden="true" />
+            Open on {targetName} <ArrowUpRight size={13} aria-hidden="true" />
           </a>
         )}
       </div>
       {!hasClip && !embed && (
         <p className="candidate-note" role={audioFailed ? "status" : undefined}>
-          {audioFailed ? "Klippet gick inte att spela." : "Inget förhandsklipp tillgängligt."}
+          {audioFailed ? "The clip could not be played." : "No audio preview available."}
         </p>
       )}
       {embed && embedOpen && (
         <iframe
           className={`candidate-embed candidate-embed-${embed.provider}`}
           src={embed.src}
-          title={`${embed.name}-spelare för ${trackName}`}
+          title={`${embed.name} player for ${trackName}`}
           allow="encrypted-media"
           allowFullScreen={embed.provider === "youtube"}
           referrerPolicy="strict-origin-when-cross-origin"

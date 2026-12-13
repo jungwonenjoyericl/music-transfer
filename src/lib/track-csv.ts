@@ -80,13 +80,13 @@ function* readRecords(text: string, delimiter: Delimiter) {
       continue;
     }
     if (state === "closed" || character === '"') {
-      throw new TrackCsvError(`Kontrollera citattecknen på rad ${line} i CSV-filen.`);
+      throw new TrackCsvError(`Check the quotation marks on row ${line} of the CSV file.`);
     }
     field += character;
     state = "plain";
   }
 
-  if (state === "quoted") throw new TrackCsvError(`Ett citattecken saknas efter rad ${recordLine} i CSV-filen.`);
+  if (state === "quoted") throw new TrackCsvError(`A closing quotation mark is missing after row ${recordLine} of the CSV file.`);
   if (state !== "start" || fields.length > 0) yield { fields: [...fields, field], line: recordLine };
 }
 
@@ -100,13 +100,13 @@ function formulaLike(value: string) {
 
 export function parseTrackCsv(csv: string): SourceTrack[] {
   if (csv.length > trackCsvMaxBytes || new TextEncoder().encode(csv).length > trackCsvMaxBytes) {
-    throw new TrackCsvError("CSV-filen får vara högst 2 MB.");
+    throw new TrackCsvError("The CSV file must be 2 MB or smaller.");
   }
   const text = csv.replace(/^\uFEFF/u, "");
   const records = readRecords(text, detectDelimiter(text.trimStart()));
   let header = records.next();
   while (!header.done && header.value.fields.every((value) => !value.trim())) header = records.next();
-  if (header.done) throw new TrackCsvError("CSV-filen är tom.");
+  if (header.done) throw new TrackCsvError("The CSV file is empty.");
 
   const columns = header.value.fields.map(normalizeColumn);
   const indexOf = (...names: string[]) => columns.findIndex((column) => names.includes(column));
@@ -117,16 +117,16 @@ export function parseTrackCsv(csv: string): SourceTrack[] {
   const albumIndex = indexOf("album", "albumname", "albumtitle");
   const ownExport = exportColumns.map(normalizeColumn).every((column, index) => column === columns[index]);
   if (titleIndex < 0 || artistIndex < 0) {
-    throw new TrackCsvError("CSV-filen behöver kolumner för titel och artist. Använd rubrikerna title och artist.");
+    throw new TrackCsvError("The CSV file needs title and artist columns. Use title and artist as headers.");
   }
 
   const tracks: SourceTrack[] = [];
   for (const { fields, line } of records) {
     if (fields.every((value) => !value.trim())) continue;
     if (fields.slice(columns.length).some((value) => value.trim())) {
-      throw new TrackCsvError(`Rad ${line} har fler värden än CSV-filens rubriker.`);
+      throw new TrackCsvError(`Row ${line} has more values than the CSV header has columns.`);
     }
-    if (tracks.length === maxTracks) throw new TrackCsvError("CSV-filen får innehålla högst 10 000 låtar.");
+    if (tracks.length === maxTracks) throw new TrackCsvError("The CSV file can contain up to 10,000 tracks.");
 
     function cell(index: number) {
       const value = fields[index] ?? "";
@@ -137,20 +137,20 @@ export function parseTrackCsv(csv: string): SourceTrack[] {
     const title = cell(titleIndex);
     const artist = cell(artistIndex);
     const album = cell(albumIndex);
-    if (!title.trim()) throw new TrackCsvError(`Låttiteln saknas på rad ${line}.`);
+    if (!title.trim()) throw new TrackCsvError(`The track title is missing on row ${line}.`);
     if ([title, artist, album].some((value) => value.length > maxTextLength)) {
-      throw new TrackCsvError(`Rad ${line} innehåller ett fält med fler än 1 000 tecken.`);
+      throw new TrackCsvError(`Row ${line} contains a field longer than 1,000 characters.`);
     }
 
     const duration = cell(durationIndex).trim();
     const durationMs = duration ? Number(duration) : null;
     if (durationMs !== null && (!/^\d+$/u.test(duration) || !Number.isSafeInteger(durationMs))) {
-      throw new TrackCsvError(`Ange speltiden i hela millisekunder på rad ${line}.`);
+      throw new TrackCsvError(`Enter the duration in whole milliseconds on row ${line}.`);
     }
 
     const isrc = cell(isrcIndex).replace(/[-\s]/gu, "").toUpperCase();
     if (isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/u.test(isrc)) {
-      throw new TrackCsvError(`ISRC-koden är ogiltig på rad ${line}.`);
+      throw new TrackCsvError(`The ISRC is invalid on row ${line}.`);
     }
 
     tracks.push({ track: {
@@ -163,7 +163,7 @@ export function parseTrackCsv(csv: string): SourceTrack[] {
     } });
   }
 
-  if (tracks.length === 0) throw new TrackCsvError("CSV-filen innehåller inga låtar.");
+  if (tracks.length === 0) throw new TrackCsvError("The CSV file contains no tracks.");
   return tracks;
 }
 

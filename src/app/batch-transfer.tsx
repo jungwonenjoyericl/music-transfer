@@ -16,8 +16,8 @@ interface BatchEntry {
   excluded?: boolean;
 }
 
-const previewFallback = "Det gick inte att förhandsgranska spellistan. Försök igen.";
-const transferFallback = "Det gick inte att hämta kopieringsstatus. Kontrollera din anslutning och försök igen.";
+const previewFallback = "The playlist could not be previewed. Try again.";
+const transferFallback = "Transfer status could not be loaded. Check your connection and try again.";
 
 export function transferStatusUrl(previewId: string): string {
   return `/api/transfer?previewId=${encodeURIComponent(previewId)}`;
@@ -185,7 +185,7 @@ type Batch = ReturnType<typeof useBatchTransfer>;
 
 export function BatchPicker({ batch, playlists, locked }: { batch: Batch; playlists?: SourcePlaylist[]; locked: boolean }) {
   if (!playlists) return null;
-  if (!playlists.length) return <p className="empty-review">Inga spellistor att visa.</p>;
+  if (!playlists.length) return <p className="empty-review">No playlists to display.</p>;
   const selected = batch.entries.length;
   const pending = batch.entries.filter(({ preview }) => !preview).length;
   const selectedIds = new Set(batch.entries.map(({ playlist }) => playlist.id));
@@ -193,12 +193,12 @@ export function BatchPicker({ batch, playlists, locked }: { batch: Batch; playli
   return (
     <div className={styles.picker}>
       <div className={styles.pickerActions}>
-        <p aria-live="polite">{selected} av {playlists.length} valda</p>
+        <p aria-live="polite">{selected} of {playlists.length} selected</p>
         <button className="text-button" type="button" disabled={disabled} onClick={() => batch.changeSelection(selected === playlists.length ? [] : playlists)}>
-          {selected === playlists.length ? "Avmarkera alla" : "Markera alla"}
+          {selected === playlists.length ? "Deselect all" : "Select all"}
         </button>
       </div>
-      <ul className={styles.list} role="list" aria-label="Spellistor att förhandsgranska">
+      <ul className={styles.list} role="list" aria-label="Playlists to preview">
         {playlists.map((playlist) => (
           <li key={playlist.id}>
             <label className={styles.option}>
@@ -208,7 +208,7 @@ export function BatchPicker({ batch, playlists, locked }: { batch: Batch; playli
                 batch.changeSelection(playlists.filter(({ id }) => selectedIds.has(id)));
               }} />
               <PlaylistCover playlist={playlist} />
-              <span><strong>{playlist.name}</strong>{typeof playlist.trackCount === "number" && <small>{playlist.trackCount} låtar</small>}</span>
+              <span><strong>{playlist.name}</strong>{typeof playlist.trackCount === "number" && <small>{playlist.trackCount} tracks</small>}</span>
             </label>
           </li>
         ))}
@@ -221,13 +221,13 @@ export function BatchPicker({ batch, playlists, locked }: { batch: Batch; playli
         </ul>
       )}
       {batch.started ? (
-        <button type="button" className="button button-outline" disabled={locked || Boolean(batch.busy)} onClick={batch.clear}>Välj en ny grupp</button>
+        <button type="button" className="button button-outline" disabled={locked || Boolean(batch.busy)} onClick={batch.clear}>Choose a new batch</button>
       ) : pending > 0 || !selected ? (
         <button type="button" className="button button-dark" disabled={disabled || pending === 0} onClick={() => void batch.loadPreviews()}>
-          {batch.busy === "preview" ? <>Söker låtträffar <LoaderCircle size={16} className="spin" aria-hidden="true" /></>
-            : <>Förhandsgranska {pending === 1 ? "en spellista" : `${pending || "flera"} spellistor`} <ArrowRight size={16} aria-hidden="true" /></>}
+          {batch.busy === "preview" ? <>Finding track matches <LoaderCircle size={16} className="spin" aria-hidden="true" /></>
+            : <>Preview {pending === 1 ? "one playlist" : `${pending || "multiple"} playlists`} <ArrowRight size={16} aria-hidden="true" /></>}
         </button>
-      ) : <a className="button button-quiet" href="#review">Till låtgranskningen <ArrowDown size={16} aria-hidden="true" /></a>}
+      ) : <a className="button button-quiet" href="#review">Go to track review <ArrowDown size={16} aria-hidden="true" /></a>}
     </div>
   );
 }
@@ -245,18 +245,18 @@ export function BatchReview({ batch, locked }: { batch: Batch; locked: boolean }
         <div className="section-heading">
           <span className="section-icon" aria-hidden="true"><Headphones size={20} /></span>
           <div>
-            <h2 id="batch-review-title" tabIndex={-1}>Granskningskö</h2>
-            <p>Välj en spellista för att lyssna på föreslagna versioner och godkänna låtträffarna.</p>
+            <h2 id="batch-review-title" tabIndex={-1}>Review queue</h2>
+            <p>Select a playlist to listen to suggested versions and approve matches.</p>
           </div>
         </div>
-        <ul className={styles.reviewList} aria-label="Spellistor i granskningskön" role="list">
+        <ul className={styles.reviewList} aria-label="Playlists in the review queue" role="list">
           {review.map((entry) => {
             const missing = entry.preview?.rows.filter((row) => row.selectedId === null && (row.status === "uncertain" || row.status === "missing")).length ?? 0;
             return (
               <li key={entry.playlist.id}>
                 <button type="button" className={styles.reviewChoice} aria-pressed={entry === batch.active} onClick={() => batch.setActiveId(entry.playlist.id)}>
                   <span>{entry.playlist.name}</span>
-                  <small>{entry.excluded ? "Hoppas över" : `${missing} osäkra eller saknade`}</small>
+                  <small>{entry.excluded ? "Skipped" : `${missing} uncertain or missing`}</small>
                 </button>
               </li>
             );
@@ -271,7 +271,7 @@ export function BatchReview({ batch, locked }: { batch: Batch; locked: boolean }
         locked={locked || batch.started || Boolean(batch.busy) || Boolean(batch.active?.excluded)}
         onSelect={(position, trackId) => batch.updateSelection(position, trackId)}
         onSearch={async (position, query, signal) => {
-          const { matches } = await requestJson<{ matches: Track[] }>("/api/preview/search", "Det gick inte att söka i katalogen.", {
+          const { matches } = await requestJson<{ matches: Track[] }>("/api/preview/search", "Catalog search failed.", {
             ...postJson({ previewId: preview.previewId, position, query }), signal,
           });
           return matches;
@@ -282,22 +282,22 @@ export function BatchReview({ batch, locked }: { batch: Batch; locked: boolean }
         {previous && <button className="button button-quiet" type="button" onClick={() => {
           batch.setActiveId(previous.playlist.id);
           document.getElementById("batch-review-title")?.focus();
-        }}>Föregående spellista</button>}
+        }}>Previous playlist</button>}
         {next && <button className="button button-outline" type="button" onClick={() => {
           batch.setActiveId(next.playlist.id);
           document.getElementById("batch-review-title")?.focus();
-        }}>Nästa spellista <ArrowRight size={16} aria-hidden="true" /></button>}
+        }}>Next playlist <ArrowRight size={16} aria-hidden="true" /></button>}
       </div>
     </div>
   );
 }
 
 const stateLabels: Record<TransferProgress["state"], string> = {
-  pending: "I kö",
-  running: "Kopierar",
-  paused: "Pausad",
-  completed: "Klar",
-  interrupted: "Avbruten",
+  pending: "Queued",
+  running: "Copying",
+  paused: "Paused",
+  completed: "Complete",
+  interrupted: "Interrupted",
 };
 
 export function BatchSummary({ batch, direction, targetName, locked, openTransfer }: {
@@ -325,39 +325,39 @@ export function BatchSummary({ batch, direction, targetName, locked, openTransfe
     <section className="panel summary-panel" aria-labelledby="batch-summary-title">
       <div className="summary-heading">
         <span className="section-icon" aria-hidden="true"><Send size={19} /></span>
-        <h2 id="batch-summary-title" tabIndex={-1}>Gruppöverföring</h2>
+        <h2 id="batch-summary-title" tabIndex={-1}>Batch transfer</h2>
       </div>
       <ProviderRoute direction={direction} />
-      {!ready.length && <div className="summary-empty"><ListMusic size={24} aria-hidden="true" /><p>Välj spellistor och förhandsgranska deras låtar.</p></div>}
+      {!ready.length && <div className="summary-empty"><ListMusic size={24} aria-hidden="true" /><p>Select playlists and preview their tracks.</p></div>}
       {ready.length > 0 && (
         <>
-          {batch.started && <progress className="transfer-meter" aria-label="Avslutade spellistor" max={included || 1} value={finished} />}
+          {batch.started && <progress className="transfer-meter" aria-label="Completed playlists" max={included || 1} value={finished} />}
           <dl className="summary-stats" aria-live="polite">
-            {batch.started ? <div><dt>Kopierade</dt><dd>{counts.copied}</dd></div> : <div><dt>Att kopiera</dt><dd>{counts.selected}</dd></div>}
-            <div><dt>Överhoppade</dt><dd>{counts.skipped}</dd></div>
-            {batch.started && <div><dt>Misslyckade</dt><dd>{counts.failed}</dd></div>}
+            {batch.started ? <div><dt>Copied</dt><dd>{counts.copied}</dd></div> : <div><dt>To copy</dt><dd>{counts.selected}</dd></div>}
+            <div><dt>Skipped</dt><dd>{counts.skipped}</dd></div>
+            {batch.started && <div><dt>Failed</dt><dd>{counts.failed}</dd></div>}
           </dl>
-          <ul className={styles.results} aria-label="Överföringsstatus per spellista" role="list">
+          <ul className={styles.results} aria-label="Transfer status by playlist" role="list">
             {ready.map((entry) => {
               const { playlist, progress, error, excluded } = entry;
               const result = progress?.result;
-              let label = excluded ? "Hoppas över" : selectedCount(entry) ? `${selectedCount(entry)} valda` : "Inga valda låtar";
-              if (progress) label = progress.state === "completed" && result?.failed ? "Delvis klar" : stateLabels[progress.state];
-              if (batch.activeTransfer === playlist.id && !progress) label = "Startar…";
-              if (error) label = "Behöver ses över";
+              let label = excluded ? "Skipped" : selectedCount(entry) ? `${selectedCount(entry)} selected` : "No tracks selected";
+              if (progress) label = progress.state === "completed" && result?.failed ? "Partially complete" : stateLabels[progress.state];
+              if (batch.activeTransfer === playlist.id && !progress) label = "Starting…";
+              if (error) label = "Needs review";
               return (
                 <li key={playlist.id}>
                   <div className={styles.resultHeading}><strong>{playlist.name}</strong><span>{label}</span></div>
-                  {result && <p>{result.copied} kopierade · {result.skipped} överhoppade · {result.failed} misslyckade{result.unconfirmed > 0 && ` · ${result.unconfirmed} obekräftade`}{result.remaining > 0 && ` · ${result.remaining} återstår`}</p>}
+                  {result && <p>{result.copied} copied · {result.skipped} skipped · {result.failed} failed{result.unconfirmed > 0 && ` · ${result.unconfirmed} unconfirmed`}{result.remaining > 0 && ` · ${result.remaining} remaining`}</p>}
                   {error && <p className={styles.warning} role="alert">{error}</p>}
                   {progress?.message && <p className={styles.warning}>{progress.message}</p>}
-                  {progress?.retryAt && <p>Försök igen efter {new Date(progress.retryAt).toLocaleTimeString("sv-SE")}.</p>}
-                  {result?.url && <a className="text-button" href={result.url} target="_blank" rel="noreferrer">Öppna i {targetName} <ArrowUpRight size={13} aria-hidden="true" /></a>}
+                  {progress?.retryAt && <p>Try again after {new Date(progress.retryAt).toLocaleTimeString("en-US")}.</p>}
+                  {result?.url && <a className="text-button" href={result.url} target="_blank" rel="noreferrer">Open on {targetName} <ArrowUpRight size={13} aria-hidden="true" /></a>}
                   {progress && !batch.busy && (
-                    <button className="text-button" type="button" onClick={() => openTransfer(progress.previewId)}>Visa överföringen</button>
+                    <button className="text-button" type="button" onClick={() => openTransfer(progress.previewId)}>View transfer</button>
                   )}
                   {!batch.started && (
-                    <label className={styles.exclude}><input type="checkbox" checked={!excluded} disabled={locked || Boolean(batch.busy)} onChange={(event) => batch.exclude(playlist.id, !event.target.checked)} /> Kopiera spellistan</label>
+                    <label className={styles.exclude}><input type="checkbox" checked={!excluded} disabled={locked || Boolean(batch.busy)} onChange={(event) => batch.exclude(playlist.id, !event.target.checked)} /> Copy playlist</label>
                   )}
                 </li>
               );
@@ -365,11 +365,11 @@ export function BatchSummary({ batch, direction, targetName, locked, openTransfe
           </ul>
         </>
       )}
-      {unavailable > 0 && ready.length > 0 && <p className="summary-caption">{unavailable} {unavailable === 1 ? "spellista saknar" : "spellistor saknar"} förhandsgranskning och kan förberedas i spellisteväljaren.</p>}
+      {unavailable > 0 && ready.length > 0 && <p className="summary-caption">{unavailable} {unavailable === 1 ? "playlist needs" : "playlists need"} a preview. Prepare them in the playlist picker.</p>}
       {(!batch.started || pending.length > 0) && (
         <button type="button" className="button button-accent copy-button" onClick={() => void batch.copyAll()} disabled={locked || Boolean(batch.busy) || pending.length === 0 || unavailable > 0}>
-          {batch.busy === "transfer" ? <>Kopierar… <LoaderCircle size={17} className="spin" aria-hidden="true" /></>
-            : batch.started ? "Fortsätt kopiera" : pending.length ? `Kopiera ${pending.length} ${pending.length === 1 ? "spellista" : "spellistor"}` : "Kopiera valda spellistor"}
+          {batch.busy === "transfer" ? <>Copying… <LoaderCircle size={17} className="spin" aria-hidden="true" /></>
+            : batch.started ? "Continue transfer" : pending.length ? `Copy ${pending.length} ${pending.length === 1 ? "playlist" : "playlists"}` : "Copy selected playlists"}
         </button>
       )}
     </section>

@@ -106,8 +106,8 @@ export async function sessionStatus(): Promise<SessionStatus> {
 }
 
 export async function connectDemo(provider: unknown): Promise<SessionStatus> {
-  if (!isDemoMode()) throw new AppError("Demoläget är avstängt.", 403);
-  if (!isProvider(provider)) throw new AppError("Välj en musiktjänst.");
+  if (!isDemoMode()) throw new AppError("Demo mode is disabled.", 403);
+  if (!isProvider(provider)) throw new AppError("Choose a music service.");
   const jar = await cookies();
   const connected = new Set(jar.get(demoCookie)?.value.split(","));
   connected.add(provider);
@@ -124,7 +124,7 @@ export async function requireSession(direction: TransferDirection, targetOnly = 
     }
   } else {
     if ((!targetOnly && !providerConfigured(source)) || !providerConfigured(target)) {
-      throw new AppError(targetOnly ? "Måltjänsten behöver vara konfigurerad på servern." : "Båda tjänsterna behöver vara konfigurerade på servern.", 503);
+      throw new AppError(targetOnly ? "The destination service must be configured on the server." : "Both services must be configured on the server.", 503);
     }
     const connections = await liveConnections();
     const { apple, spotify, soundcloud, youtube } = connections;
@@ -140,14 +140,14 @@ export async function requireSession(direction: TransferDirection, targetOnly = 
     }
   }
 
-  throw new AppError(`Anslut ${targetOnly ? targetName : `${sourceName} och ${targetName}`} för att fortsätta.`, 401);
+  throw new AppError(`Connect ${targetOnly ? targetName : `${sourceName} and ${targetName}`} to continue.`, 401);
 }
 
 export type WorkflowSession = Awaited<ReturnType<typeof requireSession>>;
 
 export function assertArtistDirection(direction: TransferDirection): void {
   if (!supportsArtistDirection(direction)) {
-    throw new AppError("Apple Music kan ta emot artistfavoriter. Välj en annan källa för att läsa följda artister.", 400);
+    throw new AppError("Apple Music can receive artist favorites. Choose another source to read followed artists.", 400);
   }
 }
 
@@ -156,10 +156,10 @@ export function assertArtistAccess(session: WorkflowSession, direction: Transfer
   if (session.demo) return;
   const { source, target, sourceName, targetName } = directions[direction];
   if (!artistAccess(source, session.connections).artistCanRead) {
-    throw new AppError(`Anslut ${sourceName} igen och godkänn läsning av följda artister.`, 403);
+    throw new AppError(`Connect ${sourceName} and grant access to followed artists.`, 403);
   }
   if (!artistAccess(target, session.connections).artistCanFollow) {
-    throw new AppError(`Anslut ${targetName} igen och godkänn att appen får lägga till följningar.`, 403);
+    throw new AppError(`Connect ${targetName} and allow the app to follow artists.`, 403);
   }
 }
 
@@ -167,7 +167,7 @@ export function assertDirectionAccess(session: WorkflowSession, direction: Trans
   if (session.demo) return;
   const { target } = directions[direction];
   if ((target === "spotify" || target === "youtube") && !session.connections[target]?.canWrite) {
-    throw new AppError(`Anslut ${providers[target]} igen och godkänn att appen får skapa privata spellistor.`, 403);
+    throw new AppError(`Connect ${providers[target]} and allow the app to create private playlists.`, 403);
   }
 }
 

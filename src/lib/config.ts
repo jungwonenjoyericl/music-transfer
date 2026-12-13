@@ -34,5 +34,5 @@ export function assertSameOrigin(request: Request): void {
   // Demo also works through a development preview URL; it has no provider credentials.
   if (isDemoMode() && origin && request.headers.get("sec-fetch-site") === "same-origin") return;
 
-  throw new AppError("Begäran måste komma från MusicTransfer.", 403);
+  throw new AppError("The request must come from MusicTransfer.", 403);
 }

@@ -11,18 +11,18 @@ import { errorText, postJson, requestJson } from "../workflow-http";
 import { PlaylistCover, ProviderRoute, WorkflowHeader } from "../workflow-ui";
 import styles from "./album-page.module.css";
 
-const fallback = "Det gick inte att slutföra albumöverföringen. Försök igen.";
+const fallback = "The album transfer could not be completed. Try again.";
 const albumOAuthKey = "musictransfer-album-return";
 const resultLabels = {
-  saving: "Albumet sparas…",
-  saved: "Albumet har sparats",
-  paused: "Överföringen är pausad",
-  failed: "Albumet kunde inte sparas",
-  unconfirmed: "Sparandet är obekräftat",
+  saving: "Saving album…",
+  saved: "Album saved",
+  paused: "Transfer paused",
+  failed: "Album could not be saved",
+  unconfirmed: "Save could not be confirmed",
 };
 
 function editionDetails(album: Album) {
-  return [album.artist, album.releaseDate?.slice(0, 4), album.trackCount !== undefined ? `${album.trackCount} låtar` : ""].filter(Boolean).join(" · ");
+  return [album.artist, album.releaseDate?.slice(0, 4), album.trackCount !== undefined ? `${album.trackCount} tracks` : ""].filter(Boolean).join(" · ");
 }
 
 function EditionInfo({ album }: { album: Album }) {
@@ -77,7 +77,7 @@ export default function AlbumsPage() {
       setDirection(chosen && albumDirections.includes(chosen) ? chosen : available ?? defaultDirection);
       const returning = (["spotify", "soundcloud", "youtube"] as const).find((provider) => url.searchParams.has(provider));
       if (returning) {
-        if (url.searchParams.get(returning) !== "connected") setError(`Åtkomsten till ${providers[returning]} kunde inte godkännas.`);
+        if (url.searchParams.get(returning) !== "connected") setError(`Access to ${providers[returning]} could not be authorized.`);
         url.searchParams.delete(returning);
         url.searchParams.delete("intent");
         const savedAlbum = sessionStorage.getItem(albumOAuthKey);
@@ -221,37 +221,37 @@ export default function AlbumsPage() {
 
   return (
     <>
-      <a className="skip-link" href="#album-workflow">Till albumöverföringen</a>
+      <a className="skip-link" href="#album-workflow">Skip to album transfer</a>
       <WorkflowHeader active="albums" demo={session?.demo} />
       <main className={`shell ${styles.page}`} id="album-workflow">
         <header className={styles.heading}>
           <ProviderRoute direction={direction} />
-          <h1>Överför sparade album</h1>
-          <p>Välj ett album från ditt bibliotek och granska utgåvan innan du sparar den.</p>
+          <h1>Transfer saved albums</h1>
+          <p>Pick an album from your library and review the edition before saving it.</p>
         </header>
         <section className={`panel ${styles.setup}`} aria-labelledby="album-source-heading">
-          <div className="section-heading"><span className="section-icon" aria-hidden="true"><Disc3 size={20} /></span><h2 id="album-source-heading">Välj källa och mål</h2></div>
-          <label htmlFor="album-direction">Musiktjänster</label>
+          <div className="section-heading"><span className="section-icon" aria-hidden="true"><Disc3 size={20} /></span><h2 id="album-source-heading">Choose source and destination</h2></div>
+          <label htmlFor="album-direction">Music services</label>
           <select className="select-control" id="album-direction" value={direction} disabled={!session || busy} onChange={(event) => changeDirection(event.target.value)}>
             {albumDirections.map((pair) => {
               const { source: from, target: to, sourceName: fromName, targetName: toName } = directions[pair];
               return <option key={pair} value={pair} disabled={Boolean(session && (!session.providers[from].available || !session.providers[to].available))}>{fromName} → {toName}</option>;
             })}
           </select>
-          {!native && <p className="summary-caption">Albumets låtar kopieras till en ny spellista i {targetName}.</p>}
-          {session?.demo && !albums && <button className="button button-accent" type="button" disabled={busy} onClick={() => void loadAlbums(true)}>Prova albumöverföring <ArrowRight size={16} aria-hidden="true" /></button>}
+          {!native && <p className="summary-caption">The album tracks will be copied to a new playlist on {targetName}.</p>}
+          {session?.demo && !albums && <button className="button button-accent" type="button" disabled={busy} onClick={() => void loadAlbums(true)}>Try an album transfer <ArrowRight size={16} aria-hidden="true" /></button>}
           {session?.demo === false && <div className={styles.actions}>
             {[source, target].filter((provider) => !canUse(provider)).map((provider) => (
               <button key={provider} type="button" className="button button-outline" disabled={busy || !session.providers[provider].available || (provider === "apple" && !appleReady)} onClick={() => void connect(provider)}>
-                {session.providers[provider].connected ? `Ge ${providers[provider]} albumbehörighet` : `Anslut ${providers[provider]}`}
+                {session.providers[provider].connected ? `Grant ${providers[provider]} access to albums` : `Connect ${providers[provider]}`}
               </button>
             ))}
-            {appleFailed && loadApple && <button className="button button-outline" type="button" onClick={() => { setAppleFailed(false); setAppleAttempt((previous) => previous + 1); }}>Läs in Apple Music igen</button>}
-            {ready && !albums && <button className="button button-accent" type="button" disabled={busy} onClick={() => void loadAlbums()}>Hämta sparade album</button>}
+            {appleFailed && loadApple && <button className="button button-outline" type="button" onClick={() => { setAppleFailed(false); setAppleAttempt((previous) => previous + 1); }}>Reload Apple Music</button>}
+            {ready && !albums && <button className="button button-accent" type="button" disabled={busy} onClick={() => void loadAlbums()}>Load saved albums</button>}
           </div>}
-          {albums?.length === 0 && <p className="empty-review">Inga sparade album hittades i {sourceName}.</p>}
+          {albums?.length === 0 && <p className="empty-review">No saved albums found on {sourceName}.</p>}
           {albums && albums.length > 0 && <form className={styles.setup} onSubmit={(event) => void previewAlbum(event)}>
-            <label htmlFor="album-source">Sparat album</label>
+            <label htmlFor="album-source">Saved album</label>
             <select className="select-control" id="album-source" value={albumId} disabled={busy} onChange={(event) => {
               setAlbumId(event.target.value);
               setReview(undefined);
@@ -262,44 +262,44 @@ export default function AlbumsPage() {
               {albums.map((album) => <option value={album.id} key={album.id}>{album.title} · {editionDetails(album)}</option>)}
             </select>
             <button type="submit" className="button button-dark" disabled={busy || !ready || !albumId}>
-              {native ? "Granska albumutgåvor" : "Förhandsgranska albumets låtar"} <ArrowRight size={16} aria-hidden="true" />
+              {native ? "Review album editions" : "Preview album tracks"} <ArrowRight size={16} aria-hidden="true" />
             </button>
           </form>}
         </section>
-        {busy && <p className={styles.loading} role="status"><LoaderCircle size={16} className="spin" aria-hidden="true" /> Hämtar albumuppgifter…</p>}
+        {busy && <p className={styles.loading} role="status"><LoaderCircle size={16} className="spin" aria-hidden="true" /> Loading album details…</p>}
         {error && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" />{error}</p>}
         {review && <section className={`panel ${styles.review}`} aria-labelledby="album-review-title">
-          <h2 id="album-review-title" tabIndex={-1}>Granska albumutgåvor</h2>
+          <h2 id="album-review-title" tabIndex={-1}>Review album editions</h2>
           <div className={styles.sourceEdition}><EditionInfo album={review.preview.album} /></div>
           {!result && <form className={styles.search} onSubmit={(event) => {
             event.preventDefault();
             if (query.trim()) void submitReview({ query });
           }}>
-            <label htmlFor="album-query">Sök i {targetName}</label>
+            <label htmlFor="album-query">Search {targetName}</label>
             <div className={styles.searchRow}>
               <input className="select-control" id="album-query" type="search" value={query} maxLength={200} disabled={busy} onChange={(event) => setQuery(event.target.value)} />
-              <button type="submit" className="button button-outline" disabled={busy || !query.trim()}><Search size={16} aria-hidden="true" /> Sök</button>
+              <button type="submit" className="button button-outline" disabled={busy || !query.trim()}><Search size={16} aria-hidden="true" /> Search</button>
             </div>
           </form>}
           {!result && (review.preview.candidates.length > 0 ? <fieldset className={styles.editions} disabled={busy}>
-            <legend>Välj utgåva i {targetName}</legend>
+            <legend>Choose an edition on {targetName}</legend>
             {review.preview.candidates.map((album) => <div className={styles.edition} key={album.id}>
               <label>
                 <input type="radio" name="album-edition" checked={selected === album.id} onChange={() => setSelected(album.id)} />
                 <EditionInfo album={album} />
               </label>
-              {album.url && <a className="text-button" href={album.url} target="_blank" rel="noreferrer" aria-label={`Öppna ${album.title} i ${targetName}`}>Öppna <ArrowUpRight size={13} aria-hidden="true" /></a>}
+              {album.url && <a className="text-button" href={album.url} target="_blank" rel="noreferrer" aria-label={`Open ${album.title} on ${targetName}`}>Open <ArrowUpRight size={13} aria-hidden="true" /></a>}
             </div>)}
-          </fieldset> : <p className="empty-review">Inga album hittades. Prova att söka på albumtitel och artist.</p>)}
-          {!result && <button className="button button-accent" type="button" disabled={!selected || !ready || busy} onClick={() => void submitReview({ albumId: selected })}>Spara album i {targetName}</button>}
+          </fieldset> : <p className="empty-review">No albums found. Try searching by album title and artist.</p>)}
+          {!result && <button className="button button-accent" type="button" disabled={!selected || !ready || busy} onClick={() => void submitReview({ albumId: selected })}>Save album to {targetName}</button>}
           {result && <div className={styles.result} role="status">
             <h3>{resultLabels[result.state]}</h3>
             {selectedEdition && <div className={styles.sourceEdition}><EditionInfo album={selectedEdition} /></div>}
             {result.message && <p>{result.message}</p>}
-            {result.retryAt && <p>Försök igen efter {new Date(result.retryAt).toLocaleTimeString("sv-SE")}.</p>}
-            {result.state === "saving" && <button type="button" className="button button-outline" disabled={busy} onClick={() => void submitReview()}>Kontrollera status</button>}
-            {result.state === "paused" && <button type="button" className="button button-outline" disabled={!ready || busy} onClick={() => void submitReview({ albumId: result.albumId })}>Försök spara igen</button>}
-            {selectedEdition?.url && <a className="button button-outline" href={selectedEdition.url} target="_blank" rel="noreferrer">Öppna i {targetName} <ArrowUpRight size={16} aria-hidden="true" /></a>}
+            {result.retryAt && <p>Try again after {new Date(result.retryAt).toLocaleTimeString("en-US")}.</p>}
+            {result.state === "saving" && <button type="button" className="button button-outline" disabled={busy} onClick={() => void submitReview()}>Check status</button>}
+            {result.state === "paused" && <button type="button" className="button button-outline" disabled={!ready || busy} onClick={() => void submitReview({ albumId: result.albumId })}>Try saving again</button>}
+            {selectedEdition?.url && <a className="button button-outline" href={selectedEdition.url} target="_blank" rel="noreferrer">Open on {targetName} <ArrowUpRight size={16} aria-hidden="true" /></a>}
           </div>}
         </section>}
       </main>

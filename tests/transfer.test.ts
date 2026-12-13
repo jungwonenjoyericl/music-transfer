@@ -198,7 +198,7 @@ test("refuses to start when every source position is skipped", async () => {
   const rows = await preview();
   const selections = rows.map((row) => ({ position: row.position, trackId: null }));
   const items = prepareTransfer(rows, selections);
-  assert.throws(() => startTransfer(items), /Välj minst en låt/);
+  assert.throws(() => startTransfer(items), /Select at least one track/);
 });
 
 test("batches a long playlist in order and preserves repetitions across batch boundaries", async () => {

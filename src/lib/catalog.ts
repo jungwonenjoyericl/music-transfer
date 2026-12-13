@@ -29,7 +29,7 @@ export function providerAdapter(provider: Provider, session: Extract<WorkflowSes
   if (provider !== "apple") return oauthProviders[provider];
 
   const apple = session.connections.apple;
-  if (!apple) throw new AppError("Anslut Apple Music för att fortsätta.", 401);
+  if (!apple) throw new AppError("Connect Apple Music to continue.", 401);
   const { token, storefront } = apple;
   return {
     playlists: () => getApplePlaylists(token),

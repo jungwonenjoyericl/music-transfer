@@ -46,7 +46,7 @@ function loadMusicKit(): Promise<MusicKit> {
     function failed() {
       cleanup();
       script.remove();
-      reject(new Error("MusicKit gick inte att ladda. Kontrollera anslutningen och försök igen."));
+      reject(new Error("MusicKit could not be loaded. Check your connection and try again."));
     }
 
     function loaded() {
@@ -77,7 +77,7 @@ async function appleAuthRequest(path: string, fallback: string, init?: RequestIn
 }
 
 async function configureMusicKit() {
-  const response = await appleAuthRequest("/api/apple/token", "MusicKits utvecklartoken gick inte att hämta.");
+  const response = await appleAuthRequest("/api/apple/token", "The MusicKit developer token could not be fetched.");
   const { developerToken } = await response.json() as { developerToken: string };
   const musicKit = await loadMusicKit();
 
@@ -87,7 +87,7 @@ async function configureMusicKit() {
       app: { name: "MusicTransfer", build: "1.0.0" },
     });
   } catch {
-    throw new Error("MusicKit gick inte att starta. Försök igen.");
+    throw new Error("MusicKit could not be started. Try again.");
   }
 }
 
@@ -104,12 +104,12 @@ async function authorize(music: MusicKitInstance): Promise<{ storefront: string 
   try {
     musicUserToken = await music.authorize();
   } catch {
-    throw new Error("Apple Music godkände inte anslutningen. Tillåt popupfönster och godkänn åtkomst i Apples fönster.");
+    throw new Error("Apple Music did not authorize the connection. Allow pop-ups and grant access in the Apple window.");
   }
-  if (!musicUserToken) throw new Error("Apple Music godkände inte anslutningen.");
+  if (!musicUserToken) throw new Error("Apple Music did not authorize the connection.");
 
   try {
-    const response = await appleAuthRequest("/api/apple/connect", "Anslutningen till Apple Music kunde inte sparas.", {
+    const response = await appleAuthRequest("/api/apple/connect", "The Apple Music connection could not be saved.", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ musicUserToken }),
@@ -127,7 +127,7 @@ export function connectAppleMusic(): Promise<{ storefront: string }> {
   connecting ??= (instance
     ? authorize(instance)
     : prepareAppleMusic().then(() => {
-      if (!instance) throw new Error("MusicKit är inte klart. Försök igen.");
+      if (!instance) throw new Error("MusicKit is still initializing. Try again.");
       return authorize(instance);
     })
   ).finally(() => { connecting = undefined; });

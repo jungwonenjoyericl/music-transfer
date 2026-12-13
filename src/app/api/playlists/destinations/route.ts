@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
     const direction = parseDirection(params.get("direction"));
-    if (!direction) throw new AppError("Välj en överföringsriktning.");
+    if (!direction) throw new AppError("Choose a transfer direction.");
     const session = await requireSession(direction, params.get("targetOnly") === "true");
     assertDirectionAccess(session, direction);
     return jsonResponse({ playlists: await getDestinationChoices(direction, session, await browserSessionId()) });

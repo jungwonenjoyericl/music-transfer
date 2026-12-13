@@ -49,7 +49,7 @@ export async function getDestinationChoices(direction: TransferDirection, sessio
     const added = (JSON.parse(String(entry.tracks)) as string[]).length;
     const list = lists.find(({ id }) => id === entry.id);
     if (list) list.trackCount = (list.trackCount ?? 0) + added;
-    else if (entry.name) lists.push({ id: String(entry.id), name: String(entry.name), owner: "Demobibliotek", trackCount: added });
+    else if (entry.name) lists.push({ id: String(entry.id), name: String(entry.name), owner: "Demo library", trackCount: added });
   }
   return lists;
 }
@@ -72,7 +72,7 @@ export async function getDestination(
   const storedIds: string[] = existing ? JSON.parse(String(existing.tracks)) : [];
   const tracks: SourceTrack[] = [
     ...(seed?.tracks ?? []),
-    ...storedIds.map((id) => ({ track: { id, title: "Demolåt", artist: "Demobibliotek", durationMs: null } })),
+    ...storedIds.map((id) => ({ track: { id, title: "Demo track", artist: "Demo library", durationMs: null } })),
   ];
   return { destination: { id, name: seed?.playlist.name ?? String(existing && existing.name) }, tracks };
 }
@@ -134,7 +134,7 @@ async function lockDestination<T>(target: string, action: () => Promise<T>): Pro
   database.prepare("DELETE FROM destination_locks WHERE expires_at <= ?").run(now);
   const claimed = database.prepare("INSERT OR IGNORE INTO destination_locks (target, lease, expires_at) VALUES (?, ?, ?)")
     .run(target, lease, now + 240_000);
-  if (claimed.changes === 0) throw new WriteRejected("Spellistan uppdateras redan. Försök igen om en stund.", 429, now + 5_000);
+  if (claimed.changes === 0) throw new WriteRejected("This playlist is already being updated. Try again in a moment.", 429, now + 5_000);
   try {
     return await action();
   } finally {
@@ -169,7 +169,7 @@ export async function playlistTransferTarget(
               const retryAt = error.status === 429 || error.status >= 500 ? Date.now() + 10_000 : undefined;
               throw new WriteRejected(error.message, error.status, retryAt);
             }
-            throw new WriteRejected("Målspellistan kunde inte läsas före uppdateringen.", 503, Date.now() + 10_000);
+            throw new WriteRejected("The destination playlist could not be read before the update.", 503, Date.now() + 10_000);
           });
           const current = currentTracks(tracks);
           pending = ids.filter((id) => !current.ids.has(id));

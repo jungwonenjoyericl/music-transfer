@@ -21,7 +21,7 @@ export interface StoredPreview<Data = PreviewResponse, Job = TransferJob> {
 const previewLifetimeMs = 30 * 60 * 1000;
 const transferLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const maxDraftPreviews = 250;
-const unavailable = () => new AppError("Förhandsgranskningen eller kopieringsstatusen är inte längre tillgänglig.", 409);
+const unavailable = () => new AppError("The preview or transfer status has expired or is unavailable.", 409);
 
 export class PreviewStore<
   Data extends { previewId: string; direction: TransferDirection } = PreviewResponse,
@@ -55,7 +55,7 @@ export class PreviewStore<
     this.database.prepare(`DELETE FROM ${this.table} WHERE expires_at <= ?`).run(now);
     const count = this.database.prepare(`SELECT COUNT(*) AS count FROM ${this.table} WHERE transfer IS NULL`).get()?.count;
     if (Number(count) >= maxDraftPreviews) {
-      throw new AppError("För många förhandsgranskningar är aktiva. Försök igen om en stund.", 503);
+      throw new AppError("Too many previews are active. Try again in a moment.", 503);
     }
 
     const preview = { ...data, previewId: randomUUID() } as Data;
@@ -121,7 +121,7 @@ export class PreviewStore<
       if (linked?.retryPreviewId) {
         const row = this.database.prepare(`SELECT transfer FROM ${this.table} WHERE id = ? AND expires_at > ?`)
           .get(linked.retryPreviewId, Date.now());
-        if (row?.transfer) throw new AppError("Den här överföringen har redan ett omförsök. Öppna det i historiken.", 409);
+        if (row?.transfer) throw new AppError("This transfer already has a retry. Open it from history.", 409);
         if (row) {
           const draft = this.read(linked.retryPreviewId, owner).data;
           this.database.exec("COMMIT");

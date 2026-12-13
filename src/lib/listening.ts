@@ -11,7 +11,7 @@ export async function readListeningSource(id: ListeningSourceId, direction: Tran
   const selection = listeningSources[id];
   const { name, intent } = selection;
   if (source !== "spotify" && (source !== "apple" || intent !== "recently-played")) {
-    throw new AppError("Den valda källan erbjuder inte den här lyssningslistan.", 400);
+    throw new AppError("The selected service does not provide this listening list.", 400);
   }
   const tracks = session.demo ? readDemoListeningTracks(id, source)
     : source === "spotify" ? await readSpotifyListeningTracks(selection.intent === "top-tracks" ? selection.range : undefined)
@@ -20,6 +20,6 @@ export async function readListeningSource(id: ListeningSourceId, direction: Tran
 }
 
 function appleRecent(connection: { token: string; storefront: string } | null) {
-  if (!connection) throw new AppError("Anslut Apple Music för att läsa nyligen spelade låtar.", 401);
+  if (!connection) throw new AppError("Connect Apple Music to read recently played tracks.", 401);
   return getAppleRecentlyPlayedTracks(connection.token, connection.storefront);
 }

@@ -80,10 +80,10 @@ async function youtubeRequest(
     });
   } catch {
     const message = body && resource === "subscriptions"
-      ? "YouTube bekräftade inte prenumerationen. Kontrollera kanalen på YouTube."
+      ? "YouTube did not confirm the subscription. Check the channel on YouTube."
       : body
-      ? "YouTube bekräftade inte skrivningen. Kontrollera spellistan i YouTube Music."
-      : "Det gick inte att nå YouTube. Försök igen.";
+      ? "YouTube did not confirm the write. Check the playlist in YouTube Music."
+      : "YouTube could not be reached. Try again.";
     throw new AppError(message, 502);
   }
 }
@@ -93,7 +93,7 @@ async function parseResponse<T>(response: Response, writing = false, resource?: 
     | (T & { error?: { errors?: { reason?: string }[] } })
     | undefined;
   if (response.ok && payload && typeof payload === "object" && !Array.isArray(payload)) return payload;
-  if (response.ok) throw new AppError("YouTube skickade ett oväntat svar.", 502);
+  if (response.ok) throw new AppError("YouTube returned an unexpected response.", 502);
 
   const reasons = payload?.error?.errors?.map(({ reason }) => reason) ?? [];
   const has = (reason: string) => reasons.includes(reason);
@@ -103,40 +103,40 @@ async function parseResponse<T>(response: Response, writing = false, resource?: 
   }
 
   if (has("quotaExceeded") || has("dailyLimitExceeded")) {
-    reject("YouTubes API-kvot är förbrukad. Försök igen när kvoten har återställts.", 403);
+    reject("The YouTube API quota has been used up. Try again after the quota resets.", 403);
   }
   if (response.status === 429 || has("rateLimitExceeded") || has("userRateLimitExceeded")) {
-    reject("YouTube tar emot för många förfrågningar just nu. Försök igen om en stund.", 429, rateLimitRetryAt(response));
+    reject("YouTube is receiving too many requests. Try again in a moment.", 429, rateLimitRetryAt(response));
   }
-  if (response.status === 401) reject("YouTube Music-anslutningen har upphört. Anslut tjänsten igen.", 401);
+  if (response.status === 401) reject("The YouTube Music connection has expired. Reconnect the service.", 401);
   if (has("youtubeSignupRequired")) {
-    reject("Det här Google-kontot behöver en YouTube-kanal. Välj ett konto med en kanal.", 403);
+    reject("This Google account needs a YouTube channel. Choose an account with a channel.", 403);
   }
   if (writing && resource === "subscriptions") {
     if ((response.status === 400 || response.status === 409) && has("subscriptionDuplicate")) throw new AlreadySubscribed();
     if (response.status === 404 || has("publisherNotFound")) {
-      reject("YouTube kunde inte hitta kanalen.", 404);
+      reject("YouTube could not find the channel.", 404);
     }
-    if (response.status === 400) reject("YouTube kunde inte lägga till kanalprenumerationen.", 400);
+    if (response.status === 400) reject("YouTube could not add the channel subscription.", 400);
   }
   if (writing && (has("videoNotFound") || has("videoNotAvailable") || has("videoAlreadyInPlaylist"))) {
-    reject("YouTube kunde inte lägga till den här låten i spellistan.", 422);
+    reject("YouTube could not add this track to the playlist.", 422);
   }
-  if (response.status === 403) reject("YouTube nekade åtkomst. Kontrollera kanalens behörigheter.", 403);
-  if (response.status === 404) reject("YouTube kunde inte hitta spellistan.", 404);
+  if (response.status === 403) reject("YouTube denied access. Check the channel permissions.", 403);
+  if (response.status === 404) reject("YouTube could not find the playlist.", 404);
   if (response.status === 400) {
     reject(has("playlistContainsMaximumNumberOfVideos")
-      ? "Målspellistan har nått YouTubes gräns för antal låtar."
-      : "YouTube kunde inte hantera begäran för spellistan.", 400);
+      ? "The destination playlist has reached the YouTube track limit."
+      : "YouTube could not process the playlist request.", 400);
   }
-  throw new AppError("YouTube kunde inte svara just nu. Försök igen.", 502);
+  throw new AppError("YouTube could not respond. Try again.", 502);
 }
 
 export async function verifyYouTubeAccount(accessToken: string): Promise<string> {
   const response = await youtubeRequest(accessToken, "channels", { part: "id", mine: "true", maxResults: "1" });
   const result = await parseResponse<YouTubePage<{ id?: string }>>(response);
   const channelId = result.items?.[0]?.id;
-  if (!channelId) throw new AppError("Det här Google-kontot behöver en YouTube-kanal. Välj ett konto med en kanal.", 403);
+  if (!channelId) throw new AppError("This Google account needs a YouTube channel. Choose an account with a channel.", 403);
   return channelId;
 }
 
@@ -167,8 +167,8 @@ async function youtubeClient() {
 
       function send() {
         if (body && !session.canWrite) {
-          const permission = resource === "subscriptions" ? "prenumerera på kanaler" : "skapa spellistor";
-          throw new WriteRejected(`Anslut YouTube Music igen och godkänn att appen får ${permission}.`, 403);
+          const permission = resource === "subscriptions" ? "subscribe to channels" : "create playlists";
+          throw new WriteRejected(`Reconnect YouTube Music and allow the app to ${permission}.`, 403);
         }
         return youtubeRequest(session.accessToken, resource, params, body);
       }
@@ -199,7 +199,7 @@ async function* pages<T>(
     });
     yield page.items ?? [];
     pageToken = page.nextPageToken;
-    if (pageToken && seen.has(pageToken)) throw new AppError("YouTube skickade en ogiltig paginering.", 502);
+    if (pageToken && seen.has(pageToken)) throw new AppError("YouTube returned invalid pagination.", 502);
     if (pageToken) seen.add(pageToken);
   } while (pageToken);
 }
@@ -254,14 +254,14 @@ export async function youtubeArtistSearch() {
 }
 
 export async function followYouTubeArtist(id: string): Promise<void> {
-  if (!channelIdPattern.test(id)) throw new WriteRejected("YouTube-kanalens ID är ogiltigt.", 422);
+  if (!channelIdPattern.test(id)) throw new WriteRejected("The YouTube channel ID is invalid.", 422);
   const client = await youtubeClient();
   try {
     const subscription = await client.request<Subscription>("subscriptions", { part: "snippet" }, {
       snippet: { resourceId: { kind: "youtube#channel", channelId: id } },
     });
     if (subscription.snippet?.resourceId?.channelId !== id) {
-      throw new AppError("YouTube bekräftade inte prenumerationen. Kontrollera kanalen på YouTube.", 502);
+      throw new AppError("YouTube did not confirm the subscription. Check the channel on YouTube.", 502);
     }
   } catch (error) {
     if (!(error instanceof AlreadySubscribed)) throw error;
@@ -367,12 +367,12 @@ async function videosById(client: YouTubeClient, ids: string[]): Promise<Map<str
 }
 
 export async function readYouTubePlaylist(playlistId: string): Promise<{ playlist: SourcePlaylist; tracks: SourceTrack[] }> {
-  if (!playlistIdPattern.test(playlistId)) throw new AppError("YouTube-spellistans ID är ogiltigt.");
+  if (!playlistIdPattern.test(playlistId)) throw new AppError("The YouTube playlist ID is invalid.");
   const client = await youtubeClient();
   const result = await client.request<YouTubePage<Playlist>>("playlists", { part: "snippet,contentDetails", id: playlistId });
   const resource = result.items?.find(({ id }) => id === playlistId);
   const playlist = resource?.snippet?.channelId === client.userId ? toPlaylist(resource) : undefined;
-  if (!playlist) throw new AppError("Välj en spellista som du äger på YouTube.", 403);
+  if (!playlist) throw new AppError("Choose a playlist you own on YouTube.", 403);
 
   const entries: PlaylistItem[] = [];
   for await (const page of pages<PlaylistItem>(client, "playlistItems", { part: "snippet,contentDetails", playlistId })) {
@@ -390,7 +390,7 @@ export async function readYouTubePlaylist(playlistId: string): Promise<{ playlis
     return {
       track: {
         id: id || `youtube-unavailable-${index}`,
-        title: entry.snippet?.title || "Otillgänglig låt",
+        title: entry.snippet?.title || "Unavailable track",
         artist: artistName(entry.snippet?.videoOwnerChannelTitle || ""),
         durationMs: null,
       },
@@ -429,16 +429,16 @@ export async function youtubeTransferTarget(): Promise<TransferTarget> {
         status: { privacyStatus: "private" },
       });
       if (!playlist.id || !playlistIdPattern.test(playlist.id)) {
-        throw new AppError("YouTube bekräftade inte att spellistan skapades.", 502);
+        throw new AppError("YouTube did not confirm that the playlist was created.", 502);
       }
       return { id: playlist.id, url: `https://music.youtube.com/playlist?list=${playlist.id}` };
     },
     async append(playlistId, trackIds) {
       if (!playlistIdPattern.test(playlistId) || trackIds.length !== 1) {
-        throw new WriteRejected("YouTube tar emot en låt åt gången.", 400);
+        throw new WriteRejected("YouTube accepts one track at a time.", 400);
       }
       const [videoId] = trackIds;
-      if (!videoIdPattern.test(videoId)) throw new WriteRejected("YouTube kunde inte identifiera låten.", 422);
+      if (!videoIdPattern.test(videoId)) throw new WriteRejected("YouTube could not identify the track.", 422);
       await client.request("playlistItems", { part: "snippet" }, {
         snippet: {
           playlistId,

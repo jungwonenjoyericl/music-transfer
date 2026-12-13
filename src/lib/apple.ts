@@ -50,7 +50,7 @@ export function getAppleDeveloperToken(origin?: string): string {
   const keyId = process.env.APPLE_MUSIC_KEY_ID;
   const pem = process.env.APPLE_MUSIC_PRIVATE_KEY;
   if (!teamId || !keyId || !pem) {
-    throw new AppError("Apple Music saknar serverkonfiguration.", 503);
+    throw new AppError("Apple Music is not configured on the server.", 503);
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -76,7 +76,7 @@ export function getAppleDeveloperToken(origin?: string): string {
     });
     return `${unsigned}.${signature.toString("base64url")}`;
   } catch {
-    throw new AppError("Apple Musics privata nyckel kunde inte läsas.", 503);
+    throw new AppError("The Apple Music private key could not be read.", 503);
   }
 }
 
@@ -103,30 +103,30 @@ async function appleRequest(
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new AppError("Apple Music svarade inte. Kontrollera biblioteket om kopieringen redan har startat.", 502);
+    throw new AppError("Apple Music did not respond. Check your library if the transfer has already started.", 502);
   }
 
   if (response.status === 401 || response.status === 403) {
-    if (!musicUserToken) throw new AppError("Apple Music nekade katalogåtkomst. Kontrollera utvecklaruppgifterna för MusicKit.", 502);
-    const message = "Apple Music nekade åtkomst. Anslut Apple Music igen och kontrollera att abonnemanget är aktivt.";
+    if (!musicUserToken) throw new AppError("Apple Music denied catalog access. Check your MusicKit developer credentials.", 502);
+    const message = "Apple Music denied access. Reconnect Apple Music and check that your subscription is active.";
     if (write) throw new WriteRejected(message, 403);
     throw new AppError(message, 403);
   }
   if (response.status === 429) {
-    const message = "Apple Music begränsar antalet anrop just nu.";
+    const message = "Apple Music is rate limiting requests.";
     if (write) throw new WriteRejected(message, 429, rateLimitRetryAt(response));
-    throw new AppError(`${message} Försök igen om en stund.`, 429);
+    throw new AppError(`${message} Try again in a moment.`, 429);
   }
   if (write?.invalidItemMessage && (response.status === 400 || response.status === 422)) {
     throw new WriteRejected(write.invalidItemMessage, 422);
   }
   if (response.status === 404) {
-    const message = "Apple Music kunde inte hitta det begärda innehållet.";
+    const message = "Apple Music could not find the requested content.";
     if (write) throw new WriteRejected(message, 404);
     throw new AppError(message, 404);
   }
   if (!response.ok) {
-    throw new AppError("Apple Music kunde inte slutföra anropet.", 502);
+    throw new AppError("Apple Music could not complete the request.", 502);
   }
   return response;
 }
@@ -135,7 +135,7 @@ async function appleJson<T>(response: Response): Promise<T> {
   try {
     return (await response.json()) as T;
   } catch {
-    throw new AppError("Apple Music returnerade ett oväntat svar.", 502);
+    throw new AppError("Apple Music returned an unexpected response.", 502);
   }
 }
 
@@ -144,7 +144,7 @@ export async function verifyAppleMusicUserToken(token: string): Promise<{ storef
   const payload = await appleJson<{ data?: { id: string }[] }>(response);
   const storefront = payload.data?.[0]?.id;
   if (!storefront || !/^[a-z]{2}$/.test(storefront)) {
-    throw new AppError("Det gick inte att hitta regionen för ditt Apple Music-konto.", 502);
+    throw new AppError("The region for your Apple Music account could not be found.", 502);
   }
   return { storefront };
 }
@@ -212,11 +212,11 @@ export async function searchAppleArtists(storefront: string, query: string): Pro
 }
 
 export async function followAppleArtist(token: string, id: string): Promise<void> {
-  const invalidItemMessage = "Apple Music kunde inte lägga till den här artisten som favorit.";
+  const invalidItemMessage = "Apple Music could not favorite this artist.";
   if (!catalogArtistId.test(id)) throw new WriteRejected(invalidItemMessage, 422);
   const query = new URLSearchParams({ "ids[artists]": id });
   const response = await appleRequest(`/me/favorites?${query}`, token, { invalidItemMessage });
-  if (response.status !== 202) throw new AppError("Apple Music bekräftade inte favoritbegäran.", 502);
+  if (response.status !== 202) throw new AppError("Apple Music did not confirm the favorite request.", 502);
 }
 
 export async function createApplePlaylist(token: string, name: string): Promise<{ id: string; url?: string }> {
@@ -226,7 +226,7 @@ export async function createApplePlaylist(token: string, name: string): Promise<
   const payload = await appleJson<{ data?: { id: string; attributes?: { url?: string } }[] }>(response);
   const playlist = payload.data?.[0];
   if (!playlist?.id) {
-    throw new AppError("Apple Music bekräftade inte att spellistan skapades. Kontrollera biblioteket innan du försöker igen.", 502);
+    throw new AppError("Apple Music did not confirm that the playlist was created. Check your library before trying again.", 502);
   }
   const url = appleMusicUrl(playlist.attributes?.url);
   return { id: playlist.id, ...(url ? { url } : {}) };
@@ -236,7 +236,7 @@ export async function addApplePlaylistTracks(token: string, playlistId: string, 
   if (trackIds.length === 0) return;
   await appleRequest(`/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`, token, {
     body: { data: trackIds.map((id) => ({ id, type: "songs" })) },
-    invalidItemMessage: "Apple Music kunde inte lägga till den här låten.",
+    invalidItemMessage: "Apple Music could not add this track.",
   });
 }
 
@@ -251,12 +251,12 @@ export async function saveAppleLibraryAlbum(token: string, storefront: string, a
 async function saveAppleLibraryResources(token: string, storefront: string, resource: "songs" | "albums", trackIds: string[]) {
   const ids = [...new Set(trackIds)];
   if (!ids.length) return;
-  const invalidItemMessage = `Apple Music kunde inte lägga till ${resource === "songs" ? "den här låten" : "det här albumet"} i biblioteket.`;
+  const invalidItemMessage = `Apple Music could not add ${resource === "songs" ? "this track" : "this album"} to your library.`;
   if (ids.some((id) => !/^\d+$/.test(id))) throw new WriteRejected(invalidItemMessage, 422);
 
   const input = new URLSearchParams({ [`ids[${resource}]`]: ids.join(",") });
   const accepted = await appleRequest(`/me/library?${input}`, token, { invalidItemMessage });
-  if (accepted.status !== 202) throw new AppError("Apple Music bekräftade inte biblioteksbegäran.", 502);
+  if (accepted.status !== 202) throw new AppError("Apple Music did not confirm the library request.", 502);
 
   // An accepted request can omit resources or take time to appear in the library.
   const query = new URLSearchParams({ ids: ids.join(","), relate: "library" });
@@ -273,7 +273,7 @@ async function saveAppleLibraryResources(token: string, storefront: string, reso
       if (!(error instanceof AppError) || error.status !== 404) break;
     }
   }
-  throw new AppError(`Apple Music tog emot begäran men ${resource === "songs" ? "låtarna" : "albumet"} kunde ännu inte bekräftas i biblioteket.`, 502);
+  throw new AppError(`Apple Music accepted the request but ${resource === "songs" ? "the tracks" : "the album"} could not yet be confirmed in the library.`, 502);
 }
 
 async function* libraryPages<T>(path: string, token: string) {
@@ -283,11 +283,11 @@ async function* libraryPages<T>(path: string, token: string) {
 
   while (url) {
     if (url.origin !== first.origin || url.pathname !== first.pathname || visited.has(url.href)) {
-      throw new AppError("Apple Music skickade en ogiltig pagineringslänk.", 502);
+      throw new AppError("Apple Music returned an invalid pagination link.", 502);
     }
     visited.add(url.href);
     const page: ApplePage<T> = await appleJson(await appleRequest(`${path}${url.search}`, token));
-    if (!Array.isArray(page.data)) throw new AppError("Apple Music skickade ett oväntat bibliotekssvar.", 502);
+    if (!Array.isArray(page.data)) throw new AppError("Apple Music returned an unexpected library response.", 502);
     yield page.data;
     url = page.next ? new URL(page.next, url) : undefined;
   }
@@ -353,7 +353,7 @@ export async function getAppleLibraryTracks(token: string, storefront: string): 
 
 export async function getAppleRecentlyPlayedTracks(token: string, storefront: string): Promise<SourceTrack[]> {
   const { data } = await appleJson<ApplePage<AppleSong | null>>(await appleRequest("/me/recent/played/tracks?limit=30", token));
-  if (!Array.isArray(data)) throw new AppError("Apple Music skickade ett oväntat svar för nyligen spelade låtar.", 502);
+  if (!Array.isArray(data)) throw new AppError("Apple Music returned an unexpected response for recently played tracks.", 502);
   return toSourceTracks(data, storefront);
 }
 
@@ -380,14 +380,14 @@ export async function getAppleLibraryAlbums(token: string): Promise<Album[]> {
 }
 
 function libraryAlbumPath(id: string) {
-  if (!/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(id)) throw new AppError("Välj ett giltigt Apple Music-album.");
+  if (!/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(id)) throw new AppError("Choose a valid Apple Music album.");
   return `/me/library/albums/${encodeURIComponent(id)}`;
 }
 
 export async function getAppleLibraryAlbum(id: string, token: string): Promise<Album> {
   const { data } = await appleJson<ApplePage<AppleAlbum>>(await appleRequest(libraryAlbumPath(id), token));
   const album = appleAlbum(data?.find((item) => item.id === id && item.type === "library-albums"));
-  if (!album) throw new AppError("Albumet finns inte i ditt Apple Music-bibliotek.", 404);
+  if (!album) throw new AppError("The album is unavailable in your Apple Music library.", 404);
   return album;
 }
 
@@ -407,12 +407,12 @@ export async function searchAppleAlbums(storefront: string, query: string): Prom
 
 export async function readApplePlaylist(playlistId: string, token: string, storefront: string) {
   if (!/^[a-z0-9][a-z0-9._-]{0,255}$/i.test(playlistId)) {
-    throw new AppError("Apple Music-spellistans ID är ogiltigt.");
+    throw new AppError("The Apple Music playlist ID is invalid.");
   }
   const path = `/me/library/playlists/${encodeURIComponent(playlistId)}`;
   const payload = await appleJson<ApplePage<AppleLibraryPlaylist>>(await appleRequest(path, token));
   const playlist = toSourcePlaylist(payload.data?.[0]);
-  if (!playlist) throw new AppError("Välj en spellista som du kan redigera i Apple Music.", 403);
+  if (!playlist) throw new AppError("Choose a playlist you can edit in Apple Music.", 403);
 
   const entries: (AppleSong | null)[] = [];
   for await (const page of libraryPages<AppleSong | null>(`${path}/tracks`, token)) entries.push(...page);
@@ -429,7 +429,7 @@ async function toSourceTracks(entries: (AppleSong | null)[], storefront: string)
     return {
       track: {
         id: song?.id ?? `apple-unavailable-${position}`,
-        title: song?.attributes?.name || "Otillgänglig låt",
+        title: song?.attributes?.name || "Unavailable track",
         artist: song?.attributes?.artistName ?? "",
         durationMs: song?.attributes?.durationInMillis ?? null,
       },

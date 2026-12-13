@@ -57,7 +57,7 @@ function database() {
 
 function cipherKey(): Buffer {
   const key = encryptionKey();
-  if (!key) throw new AppError("Schemalagd synk saknar en giltig krypteringsnyckel på servern.", 503);
+  if (!key) throw new AppError("Scheduled sync needs a valid encryption key on the server.", 503);
   return key;
 }
 
@@ -137,7 +137,7 @@ export function storeSyncGrants(direction: TransferDirection, readCookie: (name:
   const { source, target } = directions[direction];
   return [...providerCookies[source], ...providerCookies[target]].map((name) => {
     const value = readCookie(name);
-    if (!value) throw new AppError("Anslut båda tjänsterna igen innan du sparar schemat.", 401);
+    if (!value) throw new AppError("Reconnect both services before saving the schedule.", 401);
     return captureGrant(name, value).id;
   });
 }
@@ -150,7 +150,7 @@ export async function captureSyncGrants(direction: TransferDirection): Promise<s
 export function withSyncGrants<T>(ids: string[], operation: () => Promise<T>): Promise<T> {
   const grants = ids.map(findById);
   if (grants.some((grant) => !grant?.value)) {
-    throw new AppError("Förnya anslutningarna för att synken ska kunna fortsätta.", 401);
+    throw new AppError("Renew the connections to resume sync.", 401);
   }
   return background.run(new Map(grants.flatMap((grant) => grant ? [[grant.name, grant.id]] : [])), operation);
 }
@@ -217,7 +217,7 @@ export async function withSyncRotation<T>(name: string, operation: () => Promise
     }
     await delay(120);
   }
-  throw new AppError("En annan synk förnyar anslutningen. Försök igen om en stund.", 503);
+  throw new AppError("Another sync is renewing the connection. Try again in a moment.", 503);
 }
 
 export function cleanUnusedSyncGrants(): void {

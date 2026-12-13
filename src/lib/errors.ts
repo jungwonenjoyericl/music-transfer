@@ -13,13 +13,13 @@ export function jsonResponse<T>(body: T, status = 200) {
 
 export function errorResponse(error: unknown) {
   if (error instanceof AppError) return jsonResponse({ error: error.message }, error.status);
-  return jsonResponse({ error: "Ett oväntat fel uppstod. Försök igen." }, 500);
+  return jsonResponse({ error: "An unexpected error occurred. Try again." }, 500);
 }
 
 export async function readJson(request: Request): Promise<Record<string, unknown>> {
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new AppError("Begäran har ett ogiltigt format.");
+    throw new AppError("The request format is invalid.");
   }
   return body as Record<string, unknown>;
 }

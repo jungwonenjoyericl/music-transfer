@@ -38,7 +38,7 @@ const oauthReturnKey = "musictransfer-oauth-return";
 const oauthReviewKey = "musictransfer-oauth-review";
 const savedSongsReturnKey = "musictransfer-saved-songs-return";
 const listeningReturnKey = "musictransfer-listening-return";
-const previewFallback = "Det gick inte att förhandsgranska spellistan. Försök igen.";
+const previewFallback = "The playlist could not be previewed. Try again.";
 
 function rememberTransfer(previewId?: string, reviewId?: string): void {
   const url = new URL(window.location.href);
@@ -106,7 +106,7 @@ export default function MusicTransfer() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const fallback = "Det gick inte att läsa anslutningarna. Försök igen.";
+    const fallback = "Connections could not be loaded. Try again.";
     requestJson<SessionStatus>("/api/session", fallback, { signal: controller.signal })
       .then((status) => {
         if (controller.signal.aborted) return;
@@ -120,9 +120,9 @@ export default function MusicTransfer() {
           const result = url.searchParams.get(returningProvider);
           const name = providers[returningProvider];
           if (result === "denied") {
-            setConnectionError(`Åtkomst till ${name} nekades. Kontrollera att kontot har tillgång och godkänn behörigheten för överföringen.`);
+            setConnectionError(`Access to ${name} was denied. Check that the account has access and grant the transfer permissions.`);
           } else if (result === "error") {
-            setConnectionError(`${name} kunde inte anslutas. Försök igen.`);
+            setConnectionError(`${name} could not be connected. Try again.`);
           }
           const previous = sessionStorage.getItem(oauthReturnKey);
           if (previous) url.searchParams.set("transfer", previous);
@@ -161,7 +161,7 @@ export default function MusicTransfer() {
   useEffect(() => {
     if (!session || !restoreId) return;
     const controller = new AbortController();
-    const fallback = "Det gick inte att läsa sparad kopieringsstatus.";
+    const fallback = "The saved transfer status could not be loaded.";
     requestJson<TransferProgress>(transferStatusUrl(restoreId), fallback, { signal: controller.signal })
       .then((saved) => {
         if (controller.signal.aborted) return;
@@ -184,7 +184,7 @@ export default function MusicTransfer() {
   useEffect(() => {
     if (!session || !restorePreviewId) return;
     const controller = new AbortController();
-    const fallback = "Det gick inte att läsa den sparade förhandsgranskningen.";
+    const fallback = "The saved preview could not be loaded.";
     requestJson<PreviewResponse>(`/api/preview?previewId=${encodeURIComponent(restorePreviewId)}`, fallback, { signal: controller.signal })
       .then((saved) => {
         if (controller.signal.aborted) return;
@@ -211,7 +211,7 @@ export default function MusicTransfer() {
     prepareAppleMusic().then(() => {
       if (active) setAppleReady(true);
     }).catch((error: unknown) => {
-      if (active) setAppleError(errorText(error, "Det gick inte att läsa in Apple Music."));
+      if (active) setAppleError(errorText(error, "Apple Music could not be loaded."));
     });
     return () => { active = false; };
   }, [loadAppleKit, appleAttempt]);
@@ -219,7 +219,7 @@ export default function MusicTransfer() {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    const fallback = `Det gick inte att hämta dina spellistor från ${sourceName}.`;
+    const fallback = `Your playlists could not be loaded from ${sourceName}.`;
     requestJson<{ playlists: Playlist[]; savedSongs?: SourcePlaylist }>(`/api/playlists?direction=${direction}`, fallback, { signal: controller.signal })
       .then(({ playlists, savedSongs }) => {
         if (controller.signal.aborted) return;
@@ -251,7 +251,7 @@ export default function MusicTransfer() {
     if (!session?.providers[provider].available || busy) return;
     setConnectionError("");
     setConnecting(provider);
-    const fallback = "Anslutningen misslyckades. Försök igen.";
+    const fallback = "Connection failed. Try again.";
     if (!session.demo && provider !== "apple") {
       const currentTransferId = progress?.previewId ?? restoreId;
       if (currentTransferId) sessionStorage.setItem(oauthReturnKey, currentTransferId);
@@ -389,7 +389,7 @@ export default function MusicTransfer() {
   async function searchCatalog(position: number, query: string, signal: AbortSignal): Promise<Track[]> {
     const { matches } = await requestJson<{ matches: Track[] }>(
       "/api/preview/search",
-      "Det gick inte att söka i katalogen.",
+      "Catalog search failed.",
       { ...postJson({ previewId, position, query }), signal },
     );
     return matches;
@@ -416,7 +416,7 @@ export default function MusicTransfer() {
 
     setCopyBusy(true);
     setCopyError("");
-    const fallback = "Det gick inte att hämta kopieringsstatus. Kontrollera din anslutning och försök igen.";
+    const fallback = "Transfer status could not be loaded. Check your connection and try again.";
     try {
       rememberTransfer(id);
       const statusUrl = transferStatusUrl(id);
@@ -451,41 +451,41 @@ export default function MusicTransfer() {
 
   const selectedPlaylist: SourcePlaylist | undefined = reviewingSavedSongs ? savedSongs : listening ?? playlists?.find((playlist) => playlist.id === playlistId);
   const playlistDetails = selectedPlaylist
-    ? [selectedPlaylist.owner, typeof selectedPlaylist.trackCount === "number" ? `${selectedPlaylist.trackCount} låtar` : undefined].filter(Boolean).join(" · ")
+    ? [selectedPlaylist.owner, typeof selectedPlaylist.trackCount === "number" ? `${selectedPlaylist.trackCount} tracks` : undefined].filter(Boolean).join(" · ")
     : "";
 
   return (
     <>
-      <a className="skip-link" href="#connections">Till överföringen</a>
+      <a className="skip-link" href="#connections">Skip to transfer</a>
       <WorkflowHeader active="playlists" demo={session?.demo} />
 
       <main className="shell">
         <section className="hero" aria-labelledby="page-title">
           <div className="hero-copy">
             <div aria-live="polite"><ProviderRoute direction={direction} /></div>
-            <h1 id="page-title">Ta med {batchMode ? "dina" : "din"}<br className="hero-break" /> <em>{batchMode ? "spellistor." : "spellista."}</em></h1>
-            <p>Kopiera spellistor mellan Spotify, Apple Music, SoundCloud och YouTube Music. Lyssna på föreslagna versioner innan du väljer.</p>
+            <h1 id="page-title">Take your<br className="hero-break" /> <em>{batchMode ? "playlists with you." : "playlist with you."}</em></h1>
+            <p>Copy playlists between Spotify, Apple Music, SoundCloud, and YouTube Music. Listen to suggested versions before choosing.</p>
             <div className={`hero-actions ${batchStyles.heroActions}`}>
               {batchMode ? (
                 <a className="button button-accent" href={batch.started ? "#transfer" : hasPreview ? "#review" : "#playlist"}>
-                  {batch.started ? "Visa överföringen" : hasPreview ? "Granska låtar" : "Välj spellistor"} <ArrowRight size={17} aria-hidden="true" />
+                  {batch.started ? "View transfer" : hasPreview ? "Review tracks" : "Choose playlists"} <ArrowRight size={17} aria-hidden="true" />
                 </a>
               ) : progress ? (
-                <a className="button button-accent" href="#transfer">Visa överföringen <ArrowRight size={17} aria-hidden="true" /></a>
+                <a className="button button-accent" href="#transfer">View transfer <ArrowRight size={17} aria-hidden="true" /></a>
               ) : preview ? (
-                <a className="button button-accent" href="#review">Granska låtar <ArrowRight size={17} aria-hidden="true" /></a>
+                <a className="button button-accent" href="#review">Review tracks <ArrowRight size={17} aria-hidden="true" /></a>
               ) : session?.demo ? (
                 <>
                   <button className="button button-accent" type="button" disabled={busy || Boolean(restoreId) || Boolean(restorePreviewId)} onClick={() => void loadPreview({ playlistId: demoExamples[source] }, session)}>
-                    {previewBusy ? <>Öppnar demon <LoaderCircle size={16} className="spin" aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Prova en spellista</>}
+                    {previewBusy ? <>Opening demo <LoaderCircle size={16} className="spin" aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Try a playlist</>}
                   </button>
                   <button className="button button-dark" type="button" disabled={busy || Boolean(restoreId) || Boolean(restorePreviewId)} onClick={() => void openBatchDemo(session)}>
-                    <ListMusic size={16} aria-hidden="true" /> Prova flera spellistor
+                    <ListMusic size={16} aria-hidden="true" /> Try multiple playlists
                   </button>
                 </>
               ) : (
                 <a className="button button-accent" href={ready ? "#playlist" : "#connections"}>
-                  {ready ? "Välj en spellista" : "Anslut dina tjänster"} <ArrowRight size={17} aria-hidden="true" />
+                  {ready ? "Choose a playlist" : "Connect your services"} <ArrowRight size={17} aria-hidden="true" />
                 </a>
               )}
             </div>
@@ -500,11 +500,11 @@ export default function MusicTransfer() {
               <div className="section-heading section-with-action">
                 <span className="section-icon" aria-hidden="true"><Link2 size={20} /></span>
                 <div className="section-name">
-                  <h2 id="services-title">Anslut dina tjänster</h2>
-                  <p>{session?.demo ? "Anslut demokonton för att prova flödet." : "Välj varifrån och vart du vill kopiera."}</p>
+                  <h2 id="services-title">Connect your services</h2>
+                  <p>{session?.demo ? "Connect demo accounts to try a transfer." : "Choose a source and destination for your transfer."}</p>
                 </div>
                 <button type="button" className="button button-quiet direction-switch" disabled={busy} onClick={() => changeDirection(getDirection(target, source))}>
-                  <ArrowLeftRight size={16} aria-hidden="true" /> Byt riktning
+                  <ArrowLeftRight size={16} aria-hidden="true" /> Reverse direction
                 </button>
               </div>
               {sessionError && (
@@ -515,7 +515,7 @@ export default function MusicTransfer() {
                     <button className="text-button" type="button" onClick={() => {
                       setSessionError("");
                       setSessionAttempt((attempt) => attempt + 1);
-                    }}>Försök igen</button>
+                    }}>Try again</button>
                   </div>
                 </div>
               )}
@@ -528,7 +528,7 @@ export default function MusicTransfer() {
                     <button className="text-button" type="button" onClick={() => {
                       setAppleError("");
                       setAppleAttempt((attempt) => attempt + 1);
-                    }}>Försök läsa in Apple Music igen</button>
+                    }}>Try loading Apple Music again</button>
                   </div>
                 </div>
               )}
@@ -546,7 +546,7 @@ export default function MusicTransfer() {
                       <div className="service-main">
                         <ServiceIcon provider={provider} />
                         <div className="service-selector">
-                          <label htmlFor={`service-${role}`}>{isSource ? "Källtjänst" : "Måltjänst"}</label>
+                          <label htmlFor={`service-${role}`}>{isSource ? "Source service" : "Destination service"}</label>
                           <div className="select-shell">
                             <select
                               className="select-control"
@@ -561,7 +561,7 @@ export default function MusicTransfer() {
                             >
                               {providerIds.map((option) => (
                                 <option key={option} value={option} disabled={option === (isSource ? target : source)}>
-                                  {providers[option]}{session?.providers[option].available === false ? " (ej konfigurerad)" : ""}
+                                  {providers[option]}{session?.providers[option].available === false ? " (not configured)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -570,18 +570,18 @@ export default function MusicTransfer() {
                         </div>
                       </div>
                       {account?.available === false ? (
-                        <span className="service-unavailable">Ej konfigurerad</span>
+                        <span className="service-unavailable">Not configured</span>
                       ) : connected ? (
                         <div className="service-state">
-                          <span className="connection-badge"><Check size={14} aria-hidden="true" /> Ansluten</span>
+                          <span className="connection-badge"><Check size={14} aria-hidden="true" /> Connected</span>
                           {!session?.demo && (
                             <button
                               className="text-button"
                               type="button"
-                              aria-label={`Anslut ${name} igen`}
+                              aria-label={`Connect ${name} again`}
                               disabled={disabled}
                               onClick={() => void connect(provider)}
-                            >{connecting === provider ? "Ansluter…" : "Anslut igen"}</button>
+                            >{connecting === provider ? "Connecting…" : "Reconnect"}</button>
                           )}
                         </div>
                       ) : (
@@ -591,8 +591,8 @@ export default function MusicTransfer() {
                           disabled={disabled}
                           onClick={() => void connect(provider)}
                         >
-                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Ansluter…</> : preparingApple && !appleError ? "Läser in…" : needsProviderWrite
-                            ? `Ge ${name} skrivbehörighet` : `Anslut ${name}`}
+                          {connecting === provider ? <><LoaderCircle size={16} className="spin" aria-hidden="true" /> Connecting…</> : preparingApple && !appleError ? "Loading…" : needsProviderWrite
+                            ? `Grant ${name} write access` : `Connect ${name}`}
                         </button>
                       )}
                     </div>
@@ -605,13 +605,13 @@ export default function MusicTransfer() {
               <div className="section-heading">
                 <span className="section-icon" aria-hidden="true"><ListMusic size={20} /></span>
                 <div>
-                  <h2 id="playlist-title">{batchMode ? "Välj spellistor" : "Välj en spellista"}</h2>
-                  <p>{ready ? `Välj från ${sourceName}.` : "Anslut båda tjänsterna för att se dina spellistor."}</p>
+                  <h2 id="playlist-title">{batchMode ? "Choose playlists" : "Choose a playlist"}</h2>
+                  <p>{ready ? `Choose from ${sourceName}.` : "Connect both services to see your playlists."}</p>
                 </div>
               </div>
-              <div className={`review-filters ${batchStyles.mode}`} role="group" aria-label="Antal spellistor">
-                <button className="review-filter" type="button" aria-pressed={!batchMode} disabled={busy} onClick={() => setBatchMode(false)}>En spellista</button>
-                <button className="review-filter" type="button" aria-pressed={batchMode} disabled={busy} onClick={() => setBatchMode(true)}>Flera spellistor</button>
+              <div className={`review-filters ${batchStyles.mode}`} role="group" aria-label="Number of playlists">
+                <button className="review-filter" type="button" aria-pressed={!batchMode} disabled={busy} onClick={() => setBatchMode(false)}>One playlist</button>
+                <button className="review-filter" type="button" aria-pressed={batchMode} disabled={busy} onClick={() => setBatchMode(true)}>Multiple playlists</button>
               </div>
               {playlistError && (
                 <div className="notice error-notice" role="alert">
@@ -621,12 +621,12 @@ export default function MusicTransfer() {
                     <button className="text-button" type="button" onClick={() => {
                       setPlaylistError("");
                       setPlaylistAttempt((attempt) => attempt + 1);
-                    }}>Hämta spellistor igen</button>
+                    }}>Reload playlists</button>
                   </div>
                 </div>
               )}
               {batchMode ? <>
-                {!playlists && ready && !playlistError && <p className="empty-review" role="status">Hämtar spellistor…</p>}
+                {!playlists && ready && !playlistError && <p className="empty-review" role="status">Loading playlists…</p>}
                 <BatchPicker batch={batch} playlists={playlists} locked={!ready || busy} />
               </> : <>
                 <form className="playlist-form" onSubmit={submitPreview}>
@@ -634,7 +634,7 @@ export default function MusicTransfer() {
                     <ListMusic size={20} aria-hidden="true" className="select-icon" />
                     <select
                       className="select-control"
-                      aria-label={`${sourceName}-spellista`}
+                      aria-label={`${sourceName} content`}
                       value={playlistId}
                       disabled={!ready || (!playlists?.length && !savedSongs && listeningOptions.length === 0) || busy}
                       onChange={(event) => {
@@ -644,43 +644,43 @@ export default function MusicTransfer() {
                       }}
                     >
                       <option value="">
-                        {needsWrite ? `Ge ${targetName} skrivbehörighet först` : !ready ? "Anslut båda tjänsterna först" : `Välj innehåll från ${sourceName}`}
+                        {needsWrite ? `Grant ${targetName} write access first` : !ready ? "Connect both services first" : `Choose content from ${sourceName}`}
                       </option>
                       {playlists?.map((playlist) => <option value={playlist.id} key={playlist.id}>{playlist.name}</option>)}
                       {savedSongs && <option value={savedSongs.id}>{savedSongs.name}</option>}
-                      {listeningOptions.length > 0 && <optgroup label="Lyssningsaktivitet">
+                      {listeningOptions.length > 0 && <optgroup label="Listening activity">
                         {listeningOptions.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
                       </optgroup>}
                     </select>
                     <ChevronDown size={17} aria-hidden="true" className="select-chevron" />
                   </div>
                   <button className="button button-dark" type="submit" disabled={!ready || !playlistId || busy || needsSavedRead || needsSavedWrite || needsListeningAccess}>
-                    {previewBusy ? <>Söker låtträffar <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Förhandsgranska <ArrowRight size={17} aria-hidden="true" /></>}
+                    {previewBusy ? <>Finding track matches <LoaderCircle size={17} className="spin" aria-hidden="true" /></> : <>Preview <ArrowRight size={17} aria-hidden="true" /></>}
                   </button>
                 </form>
                 {reviewingSavedSongs && ready && canSaveToLibrary && (
                   <fieldset className={batchStyles.libraryOptions} disabled={busy}>
-                    <legend>Spara gillade låtar</legend>
+                    <legend>Save liked tracks</legend>
                     <label><input type="radio" name="saved-songs-destination" checked={savedSongsDestination === "playlist"} onChange={() => {
                       setSavedSongsDestination("playlist");
                       clearPreview();
-                    }} /> I en spellista</label>
+                    }} /> In a playlist</label>
                     <label><input type="radio" name="saved-songs-destination" checked={savedSongsDestination === "library"} onChange={() => {
                       setSavedSongsDestination("library");
                       setDestinationId("");
                       clearPreview();
-                    }} /> Direkt i {targetName}-biblioteket</label>
-                    {target === "apple" && savedSongsDestination === "library" && <p>Apple Music kan behöva tid för att bekräfta att låtarna lagts till.</p>}
+                    }} /> Directly to your {targetName} library</label>
+                    {target === "apple" && savedSongsDestination === "library" && <p>Apple Music may take time to confirm that the tracks were added.</p>}
                   </fieldset>
                 )}
                 {(needsSavedRead || needsSavedWrite) && (
                   <button className={`button button-outline ${batchStyles.extra}`} type="button" disabled={busy} onClick={() => void connect("spotify", "saved-songs")}>
-                    {needsSavedRead ? "Ge Spotify läsbehörighet för gillade låtar" : "Ge Spotify behörighet att spara låtar"}
+                    {needsSavedRead ? "Allow Spotify to read liked tracks" : "Allow Spotify to save tracks"}
                   </button>
                 )}
                 {needsListeningAccess && listening && (
                   <button className={`button button-outline ${batchStyles.extra}`} type="button" disabled={busy} onClick={() => void connect("spotify", listening.intent)}>
-                    {listening.intent === "recently-played" ? "Ge Spotify läsbehörighet för nyligen spelade låtar" : "Ge Spotify läsbehörighet för topplåtar"}
+                    {listening.intent === "recently-played" ? "Allow Spotify to read recently played tracks" : "Allow Spotify to read top tracks"}
                   </button>
                 )}
                 {targetReady && !(reviewingSavedSongs && savedSongsDestination === "library") && (
@@ -703,7 +703,7 @@ export default function MusicTransfer() {
                   <button className="button button-outline" type="button" onClick={() => {
                     setPreviewError("");
                     setRestoreAttempt((attempt) => attempt + 1);
-                  }}>Hämta sparad förhandsgranskning igen</button>
+                  }}>Reload saved preview</button>
                 )}
               </>}
             </section>
@@ -741,14 +741,14 @@ export default function MusicTransfer() {
               <button className="button button-outline" type="button" disabled={!session} onClick={() => {
                 setCopyError("");
                 setRestoreAttempt((attempt) => attempt + 1);
-              }}>Hämta sparad status igen</button>
+              }}>Reload saved status</button>
             )}
-            <Link className="button button-quiet" href="/history">Visa överföringshistorik</Link>
+            <Link className="button button-quiet" href="/history">View transfer history</Link>
             <div className="privacy-note">
               <span aria-hidden="true"><LockKeyhole size={17} /></span>
               <p>{!batchMode && (preview?.targetOnly || progress?.targetOnly)
-                ? "Din ursprungliga CSV-fil finns kvar på din enhet."
-                : batchMode ? `Dina ursprungliga spellistor finns kvar i ${sourceName}.` : `Din ursprungliga spellista finns kvar i ${sourceName}.`}</p>
+                ? "The original CSV file is still on your device."
+                : batchMode ? `Your original playlists remain on ${sourceName}.` : `Your original playlist remains on ${sourceName}.`}</p>
             </div>
           </div>
         </div>
@@ -756,7 +756,7 @@ export default function MusicTransfer() {
         <footer className="footer">
           <Disc3 size={17} aria-hidden="true" />
           <span>MusicTransfer</span>
-          <a href="#page-title" aria-label="Till sidans början"><ArrowUp size={16} aria-hidden="true" /></a>
+          <a href="#page-title" aria-label="Back to top"><ArrowUp size={16} aria-hidden="true" /></a>
         </footer>
       </main>
     </>

@@ -82,41 +82,41 @@ async function soundCloudRequest(url: URL, accessToken: string, write?: Write): 
     });
   } catch {
     throw new AppError(write
-      ? "SoundCloud bekräftade inte ändringen. Kontrollera resultatet i SoundCloud."
-      : "Det gick inte att nå SoundCloud. Försök igen.", 502);
+      ? "SoundCloud did not confirm the change. Check the result on SoundCloud."
+      : "SoundCloud could not be reached. Try again.", 502);
   }
 }
 
 async function readSoundCloudResponse<T>(response: Response, write?: Write): Promise<T> {
   if (write?.method === "POST" && !write.body && [400, 404, 422].includes(response.status)) {
-    throw new WriteRejected("SoundCloud kunde inte gilla den här låten.", 422);
+    throw new WriteRejected("SoundCloud could not like this track.", 422);
   }
   let message: string;
   switch (response.status) {
     case 401:
-      message = "SoundCloud-anslutningen har upphört. Anslut SoundCloud igen.";
+      message = "The SoundCloud connection has expired. Reconnect SoundCloud.";
       break;
     case 403:
-      message = "SoundCloud nekade åtkomst till innehållet.";
+      message = "SoundCloud denied access to the content.";
       break;
     case 404:
-      message = "SoundCloud kunde inte hitta innehållet.";
+      message = "SoundCloud could not find the content.";
       break;
     case 429:
-      throw new WriteRejected("SoundCloud begränsar antalet anrop just nu.", 429, rateLimitRetryAt(response));
+      throw new WriteRejected("SoundCloud is rate limiting requests.", 429, rateLimitRetryAt(response));
     default:
       if (write?.method === "PUT" && (response.status === 400 || response.status === 422)) {
         const message = write.body
-          ? "SoundCloud kunde inte lägga till den här låten."
-          : "SoundCloud kunde inte följa den här profilen.";
+          ? "SoundCloud could not add this track."
+          : "SoundCloud could not follow this profile.";
         throw new WriteRejected(message, 422);
       }
-      if (!response.ok) throw new AppError("SoundCloud kunde inte slutföra anropet. Försök igen.", 502);
+      if (!response.ok) throw new AppError("SoundCloud could not complete the request. Try again.", 502);
       if (write && !write.body) return undefined as T;
       try {
         return await response.json() as T;
       } catch {
-        throw new AppError("SoundCloud skickade ett oväntat svar.", 502);
+        throw new AppError("SoundCloud returned an unexpected response.", 502);
       }
   }
   if (write) throw new WriteRejected(message, response.status);
@@ -125,7 +125,7 @@ async function readSoundCloudResponse<T>(response: Response, write?: Write): Pro
 
 export async function verifySoundCloudAccount(accessToken: string): Promise<string> {
   const user = await readSoundCloudResponse<SoundCloudUser>(await soundCloudRequest(apiUrl("/me"), accessToken));
-  if (!user.urn || !userUrn.test(user.urn)) throw new AppError("SoundCloud kunde inte identifiera det anslutna kontot.", 502);
+  if (!user.urn || !userUrn.test(user.urn)) throw new AppError("SoundCloud could not identify the connected account.", 502);
   return user.urn;
 }
 
@@ -174,7 +174,7 @@ async function* soundCloudPages<T>(client: SoundCloudClient, first: URL, legacyP
   const visited = new Set<string>();
   while (next) {
     if (next.origin !== apiOrigin || next.pathname !== first.pathname || next.username || next.password || visited.has(next.href)) {
-      throw new AppError("SoundCloud skickade en ogiltig pagineringslänk.", 502);
+      throw new AppError("SoundCloud returned an invalid pagination link.", 502);
     }
     visited.add(next.href);
     const page: SoundCloudPage<T> | T[] = await client.request<SoundCloudPage<T> | T[]>(next);
@@ -185,7 +185,7 @@ async function* soundCloudPages<T>(client: SoundCloudClient, first: URL, legacyP
       next.searchParams.set("offset", String(offset + page.length));
       continue;
     }
-    if (!Array.isArray(page?.collection)) throw new AppError("SoundCloud skickade ett oväntat bibliotekssvar.", 502);
+    if (!Array.isArray(page?.collection)) throw new AppError("SoundCloud returned an unexpected library response.", 502);
     yield page.collection;
     next = page.next_href ? new URL(page.next_href, next) : undefined;
   }
@@ -221,7 +221,7 @@ export async function getSoundCloudFollowedArtists(): Promise<Artist[]> {
       if (artist) found.set(artist.id, artist);
     }
     if (page.length >= pageSize && found.size === previousCount) {
-      throw new AppError("SoundCloud upprepade samma sida med följda profiler.", 502);
+      throw new AppError("SoundCloud repeated the same page of followed profiles.", 502);
     }
   }
   return [...found.values()];
@@ -242,9 +242,9 @@ export async function soundCloudArtistSearch() {
 }
 
 export async function followSoundCloudArtist(id: string): Promise<void> {
-  if (!userUrn.test(id)) throw new WriteRejected("SoundCloud-profilens ID är ogiltigt.", 422);
+  if (!userUrn.test(id)) throw new WriteRejected("The SoundCloud profile ID is invalid.", 422);
   const client = await createSoundCloudClient();
-  if (id === client.userId) throw new WriteRejected("Det går inte att följa den egna SoundCloud-profilen.", 422);
+  if (id === client.userId) throw new WriteRejected("You cannot follow your own SoundCloud profile.", 422);
   await client.request<void>(apiUrl(`/me/followings/${id}`), { method: "PUT" });
 }
 
@@ -280,7 +280,7 @@ function toSourceTrack(item: SoundCloudTrack | null, position: number): SourceTr
   return {
     track: {
       id: item?.urn ?? `soundcloud-unavailable-${position}`,
-      title: item?.title || "Otillgänglig låt",
+      title: item?.title || "Unavailable track",
       artist: item?.user?.username ?? "",
       durationMs: item?.duration ?? null,
     },
@@ -299,7 +299,7 @@ export async function getSoundCloudLikedTracks(): Promise<SourceTrack[]> {
 }
 
 export async function likeSoundCloudTrack(trackId: string): Promise<void | { alreadyPresent: number }> {
-  if (!trackUrn.test(trackId)) throw new WriteRejected("SoundCloud kunde inte identifiera låten.", 422);
+  if (!trackUrn.test(trackId)) throw new WriteRejected("SoundCloud could not identify the track.", 422);
   const client = await createSoundCloudClient();
   try {
     await client.request(apiUrl(`/likes/tracks/${trackId}`), { method: "POST" });
@@ -331,7 +331,7 @@ async function ownedPlaylist(client: SoundCloudClient, playlistId: string): Prom
     access: allAccess,
   }));
   if ((resource.user_urn ?? resource.user?.urn) !== client.userId) {
-    throw new AppError("Välj en SoundCloud-spellista som du äger.", 403);
+    throw new AppError("Choose a SoundCloud playlist you own.", 403);
   }
   return resource;
 }
@@ -342,10 +342,10 @@ function getPlaylistTracks(client: SoundCloudClient, playlistId: string) {
 }
 
 export async function readSoundCloudPlaylist(playlistId: string) {
-  if (!playlistUrn.test(playlistId)) throw new AppError("SoundCloud-spellistans ID är ogiltigt.");
+  if (!playlistUrn.test(playlistId)) throw new AppError("The SoundCloud playlist ID is invalid.");
   const client = await createSoundCloudClient();
   const playlist = toPlaylist(await ownedPlaylist(client, playlistId));
-  if (!playlist) throw new AppError("SoundCloud skickade ett oväntat spellistsvar.", 502);
+  if (!playlist) throw new AppError("SoundCloud returned an unexpected playlist response.", 502);
 
   const tracks: SourceTrack[] = [];
   for await (const page of getPlaylistTracks(client, playlistId)) {
@@ -378,28 +378,28 @@ export async function soundCloudTransferTarget(): Promise<TransferTarget> {
         body: { playlist: { title: name, sharing: "private" } },
       });
       if (!resource.urn || !playlistUrn.test(resource.urn)) {
-        throw new AppError("SoundCloud bekräftade inte att spellistan skapades.", 502);
+        throw new AppError("SoundCloud did not confirm that the playlist was created.", 502);
       }
       return { id: resource.urn, url: soundCloudLink(resource.permalink_url) };
     },
     async append(playlistId, trackIds) {
       if (!playlistUrn.test(playlistId) || !trackIds.every((id) => trackUrn.test(id))) {
-        throw new WriteRejected("SoundCloud fick ett ogiltigt låt- eller spelliste-ID.", 422);
+        throw new WriteRejected("SoundCloud received an invalid track or playlist ID.", 422);
       }
 
       // The API replaces the whole track list. Read a complete copy before writing only to the new playlist.
       const existing: string[] = [];
       try {
         const resource = await ownedPlaylist(client, playlistId);
-        if (resource.sharing !== "private") throw new AppError("Målet måste vara den privata spellistan från kopieringen.", 409);
+        if (resource.sharing !== "private") throw new AppError("The destination must be the private playlist used by this transfer.", 409);
         for await (const page of getPlaylistTracks(client, playlistId)) {
           for (const item of page) {
-            if (!item?.urn || !trackUrn.test(item.urn)) throw new AppError("SoundCloud kunde inte läsa alla befintliga låtar.", 409);
+            if (!item?.urn || !trackUrn.test(item.urn)) throw new AppError("SoundCloud could not read all the existing tracks.", 409);
             existing.push(item.urn);
           }
         }
         if (typeof resource.track_count === "number" && resource.track_count !== existing.length) {
-          throw new AppError("SoundCloud-spellistan ändrades medan den lästes.", 409);
+          throw new AppError("The SoundCloud playlist changed while it was being read.", 409);
         }
       } catch (error) {
         if (error instanceof WriteRejected) throw error;
@@ -416,7 +416,7 @@ export async function soundCloudTransferTarget(): Promise<TransferTarget> {
         body: { playlist: { tracks } },
       });
       if (typeof resource.track_count === "number" && resource.track_count !== tracks.length) {
-        throw new AppError("SoundCloud bekräftade inte alla skrivna låtar.", 502);
+        throw new AppError("SoundCloud did not confirm all the tracks sent.", 502);
       }
     },
   };

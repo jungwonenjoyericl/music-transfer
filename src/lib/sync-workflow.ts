@@ -21,7 +21,7 @@ export function syncAvailable(): boolean {
 }
 
 function assertSyncAvailable(): void {
-  if (!syncAvailable()) throw new AppError("Schemalagd synk behöver aktiveras på servern.", 503);
+  if (!syncAvailable()) throw new AppError("Scheduled sync needs to be enabled on the server.", 503);
 }
 
 async function sourcePlaylist(direction: TransferDirection, session: WorkflowSession, id: string) {
@@ -66,7 +66,7 @@ export async function scheduleSession(schedule: SyncSchedule): Promise<WorkflowS
   const { direction, demo } = schedule.definition;
   const session = await requireSession(direction);
   if (session.account !== schedule.account || session.demo !== demo) {
-    throw new AppError("Anslut de ursprungliga kontona för den här synken.", 403);
+    throw new AppError("Connect the original accounts for this sync.", 403);
   }
   assertDirectionAccess(session, direction);
   return session;
@@ -109,7 +109,7 @@ function reconcileWrite(claim: SyncClaim, tracks: SourceTrack[]): void {
   const next = enqueue(claim.state, unconfirmed.map(({ source }) => ({ source, unconfirmed: true })), claim.state.write.map(({ source }) => source));
   syncStore().checkpoint(claim, {
     ...next, write: undefined, copied: next.copied + present,
-    message: unconfirmed.length ? "Måltjänsten bekräftade inte en skrivning. Kontrollera målspellistan innan du granskar de låtarna." : undefined,
+    message: unconfirmed.length ? "The destination did not confirm a write. Check the destination playlist before reviewing those tracks." : undefined,
   });
 }
 
@@ -204,7 +204,7 @@ export async function runSync(schedule: SyncSchedule, automatic: boolean): Promi
   const claim = syncStore().claim(schedule.id, schedule.browserId, automatic);
   if (!claim) {
     if (automatic) return;
-    throw new AppError("Synken kontrolleras redan.", 409);
+    throw new AppError("A sync check is already running.", 409);
   }
   const started = Date.now();
   let nextRunAt = nextSyncAt(claim.definition, started);
@@ -225,8 +225,8 @@ export async function runSync(schedule: SyncSchedule, automatic: boolean): Promi
     enabled &&= !reconnect;
     nextRunAt = error instanceof WriteRejected && error.retryAt ? error.retryAt : started + nextAttemptMs;
     const message = claim.state.write
-      ? "Måltjänsten bekräftade inte skrivningen. Nästa kontroll läser målspellistan innan låtarna går vidare."
-      : error instanceof AppError ? error.message : "Synken kunde inte slutföras. En ny kontroll görs om en stund.";
+      ? "The destination did not confirm the write. The next check will read the destination playlist before proceeding."
+      : error instanceof AppError ? error.message : "The sync could not finish. It will run again shortly.";
     syncStore().checkpoint(claim, { ...claim.state, reconnect, message, lastRunAt: started });
   } finally {
     syncStore().release(claim, { enabled, nextRunAt });
@@ -236,12 +236,12 @@ export async function runSync(schedule: SyncSchedule, automatic: boolean): Promi
 export async function openSyncReview(schedule: SyncSchedule): Promise<string> {
   const session = await scheduleSession(schedule);
   const claim = syncStore().claim(schedule.id, schedule.browserId, false);
-  if (!claim) throw new AppError("Synken kontrolleras redan. Försök igen om en stund.", 409);
+  if (!claim) throw new AppError("A sync check is already running. Try again in a moment.", 409);
   try {
     const draftId = reconcileDraft(claim);
     if (draftId) return draftId;
     const { queue } = claim.state;
-    if (!queue.length) throw new AppError("Alla låtar i granskningskön har hanterats.", 409);
+    if (!queue.length) throw new AppError("All tracks in the review queue have been processed.", 409);
     const { direction, sourceId, sourceName, destinationId } = claim.definition;
     const [{ destination }, lookup] = await Promise.all([
       getDestination(direction, session, destinationId, schedule.browserId), catalogLookup(direction, session),
@@ -261,14 +261,14 @@ export async function openSyncReview(schedule: SyncSchedule): Promise<string> {
 export async function clearSyncQueue(schedule: SyncSchedule): Promise<void> {
   await scheduleSession(schedule);
   const claim = syncStore().claim(schedule.id, schedule.browserId, false);
-  if (!claim) throw new AppError("Vänta tills synken är klar innan du tömmer granskningskön.", 409);
+  if (!claim) throw new AppError("Wait for the sync to finish before clearing the review queue.", 409);
   try {
     const draftId = reconcileDraft(claim);
     if (draftId) {
       const owner = { browserId: schedule.browserId, account: schedule.account };
       const entry = previewStore().read(draftId, owner);
       if (!previewStore().deleteDraft(entry, owner)) {
-        throw new AppError("Slutför den öppna överföringen innan du tömmer kön.", 409);
+        throw new AppError("Finish the open transfer before clearing the queue.", 409);
       }
     }
     syncStore().checkpoint(claim, { ...claim.state, queue: [], draft: undefined });
@@ -298,7 +298,7 @@ export async function visibleSyncs(browserId: string) {
         return {
           ...syncView(schedule),
           locked: true,
-          sourceId: "", sourceName: "Källspellista", destinationId: "", destinationName: "Målspellista",
+          sourceId: "", sourceName: "Source playlist", destinationId: "", destinationName: "Destination playlist",
           destinationUrl: undefined, pending: 0, unconfirmed: 0, copied: 0, message: undefined,
         };
       }

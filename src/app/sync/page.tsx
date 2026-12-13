@@ -12,14 +12,14 @@ import { ProviderRoute, WorkflowHeader } from "../workflow-ui";
 import styles from "./sync.module.css";
 
 const intervalLabels: Record<SyncInterval, string> = {
-  1: "Varje timme",
-  24: "Varje dag",
-  168: "Varje vecka",
+  1: "Hourly",
+  24: "Daily",
+  168: "Weekly",
 };
 
-const timeLabel = new Intl.DateTimeFormat("sv-SE", { dateStyle: "medium", timeStyle: "short" });
-const fallback = "Det gick inte att läsa scheman. Försök igen.";
-const actionFallback = "Det gick inte att uppdatera schemat. Försök igen.";
+const timeLabel = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
+const fallback = "Schedules could not be loaded. Try again.";
+const actionFallback = "The schedule could not be updated. Try again.";
 type Action = "run" | "pause" | "enable" | "delete" | "review" | "reconnect" | "clearQueue";
 
 function ScheduleCard({ schedule, busy, onAction }: {
@@ -35,7 +35,7 @@ function ScheduleCard({ schedule, busy, onAction }: {
       <div className={styles.scheduleTop}>
         <ProviderRoute direction={direction} />
         <span className={`match-badge ${running ? "match-uncertain" : enabled ? "match-confident" : "match-missing"}`}>
-          {running ? "Kontrollerar" : reconnect ? "Anslut igen" : enabled ? "Aktiv" : "Pausad"}
+          {running ? "Checking" : reconnect ? "Reconnect" : enabled ? "Active" : "Paused"}
         </span>
       </div>
       <h3 className={styles.playlists}>
@@ -45,30 +45,30 @@ function ScheduleCard({ schedule, busy, onAction }: {
         ) : <span>{schedule.destinationName}</span>}
       </h3>
       <dl className={styles.facts}>
-        <div><dt>Intervall</dt><dd>{intervalLabels[schedule.intervalHours]}</dd></div>
-        <div><dt>Nästa kontroll</dt><dd>{schedule.nextRunAt ? timeLabel.format(schedule.nextRunAt) : "Pausad"}</dd></div>
-        <div><dt>Senaste kontroll</dt><dd>{schedule.lastRunAt ? timeLabel.format(schedule.lastRunAt) : "Väntar på första kontrollen"}</dd></div>
-        <div><dt>Automatiskt tillagda</dt><dd>{schedule.copied}</dd></div>
+        <div><dt>Interval</dt><dd>{intervalLabels[schedule.intervalHours]}</dd></div>
+        <div><dt>Next check</dt><dd>{schedule.nextRunAt ? timeLabel.format(schedule.nextRunAt) : "Paused"}</dd></div>
+        <div><dt>Last check</dt><dd>{schedule.lastRunAt ? timeLabel.format(schedule.lastRunAt) : "Waiting for the first check"}</dd></div>
+        <div><dt>Added automatically</dt><dd>{schedule.copied}</dd></div>
       </dl>
       {schedule.message && <p className={styles.notice} role="status"><CircleAlert size={16} aria-hidden="true" /> {schedule.message}</p>}
       {schedule.unconfirmed > 0 && (
-        <p className={styles.notice}><CircleAlert size={16} aria-hidden="true" /> {schedule.unconfirmed} låtar har obekräftade skrivningar. Kontrollera målspellistan före ett nytt val.</p>
+        <p className={styles.notice}><CircleAlert size={16} aria-hidden="true" /> {schedule.unconfirmed} tracks have unconfirmed writes. Check the destination playlist before selecting them again.</p>
       )}
       <div className={styles.actions}>
-        {schedule.pending > 0 && <button type="button" className="button button-accent" disabled={locked} onClick={() => onAction("review")}><Headphones size={16} aria-hidden="true" /> Granska {schedule.pending} låtar</button>}
-        {(reconnect || schedule.locked) && <Link className="button button-outline" href={connectionLink}>Öppna anslutningar <ArrowUpRight size={14} aria-hidden="true" /></Link>}
+        {schedule.pending > 0 && <button type="button" className="button button-accent" disabled={locked} onClick={() => onAction("review")}><Headphones size={16} aria-hidden="true" /> Review {schedule.pending} tracks</button>}
+        {(reconnect || schedule.locked) && <Link className="button button-outline" href={connectionLink}>Open connections <ArrowUpRight size={14} aria-hidden="true" /></Link>}
         {!schedule.locked && (reconnect ? (
-          <button type="button" className="button button-outline" disabled={locked} onClick={() => onAction("reconnect")}><RefreshCw size={15} aria-hidden="true" /> Förnya synk</button>
+          <button type="button" className="button button-outline" disabled={locked} onClick={() => onAction("reconnect")}><RefreshCw size={15} aria-hidden="true" /> Renew sync connection</button>
         ) : (
           <>
-            <button type="button" className="button button-outline" disabled={locked} onClick={() => onAction("run")}><RefreshCw size={15} aria-hidden="true" /> Kontrollera nu</button>
+            <button type="button" className="button button-outline" disabled={locked} onClick={() => onAction("run")}><RefreshCw size={15} aria-hidden="true" /> Check now</button>
             <button type="button" className="button button-quiet" disabled={locked} onClick={() => onAction(enabled ? "pause" : "enable")}>
-              {enabled ? <><Pause size={15} aria-hidden="true" /> Pausa</> : <><Play size={15} aria-hidden="true" /> Aktivera</>}
+              {enabled ? <><Pause size={15} aria-hidden="true" /> Pause</> : <><Play size={15} aria-hidden="true" /> Enable</>}
             </button>
           </>
         ))}
-        {schedule.pending > 0 && <button type="button" className="button button-quiet" disabled={locked} onClick={() => onAction("clearQueue")}>Töm granskningskön</button>}
-        <button type="button" className="button button-quiet" disabled={locked} onClick={() => onAction("delete")}><Trash2 size={15} aria-hidden="true" /> Ta bort schema</button>
+        {schedule.pending > 0 && <button type="button" className="button button-quiet" disabled={locked} onClick={() => onAction("clearQueue")}>Clear review queue</button>}
+        <button type="button" className="button button-quiet" disabled={locked} onClick={() => onAction("delete")}><Trash2 size={15} aria-hidden="true" /> Delete schedule</button>
       </div>
     </article>
   );
@@ -120,7 +120,7 @@ export default function SyncPage() {
   useEffect(() => {
     if (!data?.available || !ready) return;
     const controller = new AbortController();
-    const message = "Det gick inte att läsa spellistorna för synken.";
+    const message = "Playlists could not be loaded for sync.";
     void requestJson<NonNullable<typeof choices>>(`/api/sync?direction=${encodeURIComponent(direction)}`, message, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
@@ -165,7 +165,7 @@ export default function SyncPage() {
       const body = { action: "create", direction, sourceId, destinationId, intervalHours, authorized };
       const schedule = await requestJson<SyncView>("/api/sync", actionFallback, postJson(body));
       setData((current) => current && ({ ...current, schedules: [schedule, ...current.schedules] }));
-      setNotice("Schemat sparades.");
+      setNotice("Schedule saved.");
     } catch (failure) {
       setError(errorText(failure, actionFallback));
     } finally {
@@ -174,8 +174,8 @@ export default function SyncPage() {
   }
 
   async function act(schedule: SyncView, action: Action) {
-    if (action === "delete" && !window.confirm(`Vill du ta bort schemat för ${schedule.sourceName}?`)) return;
-    if (action === "clearQueue" && !window.confirm("Vill du hoppa över alla låtar som väntar på granskning?")) return;
+    if (action === "delete" && !window.confirm(`Delete the schedule for ${schedule.sourceName}?`)) return;
+    if (action === "clearQueue" && !window.confirm("Skip all tracks waiting for review?")) return;
     setBusy(schedule.id);
     setError("");
     setNotice("");
@@ -185,7 +185,7 @@ export default function SyncPage() {
         router.push(`/?preview=${encodeURIComponent(result.previewId)}`);
       } else if ("deleted" in result) {
         setData((current) => current && ({ ...current, schedules: current.schedules.filter(({ id }) => id !== schedule.id) }));
-        setNotice("Schemat togs bort.");
+        setNotice("Schedule deleted.");
       } else {
         setData((current) => current && ({ ...current, schedules: current.schedules.map((item) => item.id === result.id ? result : item) }));
       }
@@ -202,47 +202,47 @@ export default function SyncPage() {
       <WorkflowHeader active="sync" demo={data?.demo} />
       <main className={`shell ${styles.main}`}>
         <header className={styles.header}>
-          <h1>Synka spellistor</h1>
-          <p>Kontrollera en spellista regelbundet och kopiera nya låtar till en befintlig lista. Osäkra låtträffar hamnar i en granskningskö.</p>
+          <h1>Sync playlists</h1>
+          <p>Check a playlist regularly and copy new tracks to an existing playlist. Uncertain matches go to the review queue.</p>
         </header>
         {error && <p role="alert" className={styles.notice}><CircleAlert size={16} aria-hidden="true" /> {error}</p>}
         {notice && <p className={styles.notice} role="status">{notice}</p>}
-        {data?.available === false && <p className={styles.notice}><CircleAlert size={16} aria-hidden="true" /> Schemalagd synk behöver aktiveras av serverns administratör.</p>}
+        {data?.available === false && <p className={styles.notice}><CircleAlert size={16} aria-hidden="true" /> Scheduled sync needs to be enabled by the server administrator.</p>}
         {data?.available && session && (
           <section className="panel" aria-labelledby="sync-new-heading">
             <div className="section-heading">
               <span className="section-icon"><Plus size={19} aria-hidden="true" /></span>
-              <div><h2 id="sync-new-heading">Nytt schema</h2><p>{data.demo ? "Den första kontrollen simulerar att källspellistan fått nya låtar." : "Schemat börjar bevaka låtar som läggs till efter att det sparats."}</p></div>
+              <div><h2 id="sync-new-heading">New schedule</h2><p>{data.demo ? "The first check simulates new tracks in the source playlist." : "The schedule watches for tracks added after it is saved."}</p></div>
             </div>
             <form className={styles.form} onSubmit={(event) => void createSchedule(event)}>
-              <label>Musiktjänster
-                <select aria-label="Musiktjänster" className="select-control" value={direction} onChange={(event) => changeDirection(event.target.value)}>
+              <label>Music services
+                <select aria-label="Music services" className="select-control" value={direction} onChange={(event) => changeDirection(event.target.value)}>
                   {Object.entries(directions).filter(([, pair]) => available.includes(pair.source) && available.includes(pair.target)).map(([key, pair]) => (
                     <option key={key} value={key}>{providers[pair.source]} → {providers[pair.target]}</option>
                   ))}
                 </select>
               </label>
               {!ready && (data.demo ? (
-                <button type="button" className="button button-accent" disabled={Boolean(busy)} onClick={() => void connectExamples()}>Anslut demokonton</button>
+                <button type="button" className="button button-accent" disabled={Boolean(busy)} onClick={() => void connectExamples()}>Connect demo accounts</button>
               ) : (
-                <Link className="button button-outline" href={`/?direction=${encodeURIComponent(direction)}`}>Anslut tjänsterna <ArrowUpRight size={14} aria-hidden="true" /></Link>
+                <Link className="button button-outline" href={`/?direction=${encodeURIComponent(direction)}`}>Connect services <ArrowUpRight size={14} aria-hidden="true" /></Link>
               ))}
-              {ready && !choices && <p role={choiceError ? "alert" : "status"}>{choiceError || "Läser spellistor…"}</p>}
+              {ready && !choices && <p role={choiceError ? "alert" : "status"}>{choiceError || "Loading playlists…"}</p>}
               {choices && <>
                 <div className={styles.fields}>
-                  <label>Källspellista
+                  <label>Source playlist
                     <select className="select-control" value={sourceId} required onChange={(event) => setSourceId(event.target.value)}>
-                      <option value="">Välj spellista</option>
+                      <option value="">Choose playlist</option>
                       {choices.sources.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                     </select>
                   </label>
-                  <label>Målspellista
+                  <label>Destination playlist
                     <select className="select-control" value={destinationId} required onChange={(event) => setDestinationId(event.target.value)}>
-                      <option value="">Välj spellista</option>
+                      <option value="">Choose playlist</option>
                       {choices.destinations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                     </select>
                   </label>
-                  <label>Intervall
+                  <label>Interval
                     <select className="select-control" value={intervalHours} onChange={(event) => setIntervalHours(Number(event.target.value) as SyncInterval)}>
                       {syncIntervals.map((hours) => <option key={hours} value={hours}>{intervalLabels[hours]}</option>)}
                     </select>
@@ -251,11 +251,11 @@ export default function SyncPage() {
                 {!data.demo && (
                   <label className={styles.consent}>
                     <input type="checkbox" required checked={authorized} onChange={(event) => setAuthorized(event.target.checked)} />
-                    Jag godkänner att MusicTransfer sparar de två kontoanslutningarna krypterat så att schemat kan köras när jag har stängt sidan.
+                    I agree to let MusicTransfer store both account connections encrypted so the schedule can run after I close this page.
                   </label>
                 )}
                 <button type="submit" className="button button-accent" disabled={Boolean(busy) || !sourceId || !destinationId || (!data.demo && !authorized)}>
-                  <Plus size={16} aria-hidden="true" /> {busy === "create" ? "Sparar…" : "Spara schema"}
+                  <Plus size={16} aria-hidden="true" /> {busy === "create" ? "Saving…" : "Save schedule"}
                 </button>
               </>}
             </form>
@@ -264,10 +264,10 @@ export default function SyncPage() {
         <section className="panel" aria-labelledby="sync-saved-heading">
           <div className="section-heading">
             <span className="section-icon"><Clock3 size={19} aria-hidden="true" /></span>
-            <div><h2 id="sync-saved-heading">Sparade scheman</h2><p>MusicTransfer behöver vara igång på servern för att köra kontrollerna. Scheman sparas i 30 dagar efter ditt senaste besök här.</p></div>
+            <div><h2 id="sync-saved-heading">Saved schedules</h2><p>MusicTransfer must be running on the server to check playlists. Schedules are kept for 30 days after your last visit here.</p></div>
           </div>
-          {!data && <p role="status">Läser scheman…</p>}
-          {data?.schedules.length === 0 && <p className={styles.empty}>Här visas dina scheman när du har sparat ett.</p>}
+          {!data && <p role="status">Loading schedules…</p>}
+          {data?.schedules.length === 0 && <p className={styles.empty}>Your schedules will appear here after you save one.</p>}
           <div className={styles.saved}>
             {data?.schedules.map((schedule) => <ScheduleCard key={schedule.id} schedule={schedule} busy={busy === schedule.id} onAction={(action) => void act(schedule, action)} />)}
           </div>

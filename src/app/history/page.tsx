@@ -8,8 +8,8 @@ import { errorText, requestJson } from "../workflow-http";
 import { ProviderRoute, WorkflowHeader } from "../workflow-ui";
 import styles from "./history.module.css";
 
-const fallback = "Det gick inte att läsa kopieringshistoriken. Försök igen.";
-const dateFormat = new Intl.DateTimeFormat("sv-SE", { dateStyle: "medium", timeStyle: "short" });
+const fallback = "Transfer history could not be loaded. Try again.";
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
 
 function completedCleanly({ progress }: TransferHistoryEntry) {
   return progress.state === "completed" && progress.result.failed === 0 && !progress.result.canRetry;
@@ -17,11 +17,11 @@ function completedCleanly({ progress }: TransferHistoryEntry) {
 
 function historyStatus(entry: TransferHistoryEntry) {
   switch (entry.progress.state) {
-    case "pending": return "Klar att fortsätta";
-    case "running": return "Pågår";
-    case "paused": return "Pausad";
-    case "interrupted": return "Avbruten";
-    case "completed": return completedCleanly(entry) ? "Slutförd" : "Slutförd med låtar att granska";
+    case "pending": return "Ready to resume";
+    case "running": return "In progress";
+    case "paused": return "Paused";
+    case "interrupted": return "Interrupted";
+    case "completed": return completedCleanly(entry) ? "Completed" : "Completed with tracks to review";
   }
 }
 
@@ -30,12 +30,12 @@ function HistoryCard({ entry }: { entry: TransferHistoryEntry }) {
   const expiry = new Date(expiresAt);
   const details = `/?transfer=${encodeURIComponent(previewId)}&direction=${direction}`;
   const tallies = [
-    { label: result.library ? "Sparade" : "Kopierade", value: result.copied },
-    { label: "Fanns redan", value: result.alreadyPresent ?? 0 },
-    { label: "Överhoppade", value: result.skipped },
-    { label: "Misslyckade", value: result.failed },
-    { label: "Kvar", value: result.remaining },
-    { label: "Obekräftade", value: result.unconfirmed },
+    { label: result.library ? "Saved" : "Copied", value: result.copied },
+    { label: "Already present", value: result.alreadyPresent ?? 0 },
+    { label: "Skipped", value: result.skipped },
+    { label: "Failed", value: result.failed },
+    { label: "Remaining", value: result.remaining },
+    { label: "Unconfirmed", value: result.unconfirmed },
   ].filter(({ value }, index) => index === 0 || value > 0);
 
   return (
@@ -46,7 +46,7 @@ function HistoryCard({ entry }: { entry: TransferHistoryEntry }) {
       </div>
       <ProviderRoute direction={direction} targetOnly={targetOnly} />
       {result.destinationName && result.destinationName !== result.name && (
-        <p className={styles.destination}>Målspellista <strong>{result.destinationName}</strong></p>
+        <p className={styles.destination}>Destination playlist <strong>{result.destinationName}</strong></p>
       )}
       <dl className={styles.tallies}>
         {tallies.map(({ label, value }) => (
@@ -54,11 +54,11 @@ function HistoryCard({ entry }: { entry: TransferHistoryEntry }) {
         ))}
       </dl>
       <div className={styles.cardFooter}>
-        <small>Sparas till <time dateTime={expiry.toISOString()}>{dateFormat.format(expiry)}</time></small>
+        <small>Available until <time dateTime={expiry.toISOString()}>{dateFormat.format(expiry)}</time></small>
         <div className={styles.actions}>
-          {result.url && <a className="button button-outline" href={result.url} target="_blank" rel="noreferrer">Öppna i måltjänsten <ArrowUpRight size={16} aria-hidden="true" /></a>}
+          {result.url && <a className="button button-outline" href={result.url} target="_blank" rel="noreferrer">Open on destination service <ArrowUpRight size={16} aria-hidden="true" /></a>}
           <Link className="button button-dark" href={details}>
-            {state === "completed" || state === "interrupted" ? "Visa resultat" : "Visa kopiering"} <ArrowRight size={16} aria-hidden="true" />
+            {state === "completed" || state === "interrupted" ? "View results" : "View transfer"} <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
       </div>
@@ -97,32 +97,32 @@ export default function HistoryPage() {
 
   return (
     <>
-      <a className="skip-link" href="#history">Hoppa till historiken</a>
+      <a className="skip-link" href="#history">Skip to history</a>
       <WorkflowHeader active="history" demo={history?.demo} />
       <main className={`shell ${styles.page}`} id="history">
         <div className={styles.heading}>
           <div>
-            <h1>Kopieringshistorik</h1>
-            <p>Öppna resultat, fortsätt pausade kopieringar och granska låtar som behöver ett nytt försök.</p>
+            <h1>Transfer history</h1>
+            <p>Open results, resume paused transfers, and review tracks that need another attempt.</p>
           </div>
           <button className="button button-outline" type="button" disabled={loading} onClick={refresh}>
-            <RotateCw size={16} aria-hidden="true" /> Uppdatera
+            <RotateCw size={16} aria-hidden="true" /> Refresh
           </button>
         </div>
-        {loading && <p className="notice" role="status"><LoaderCircle size={18} className="spin" aria-hidden="true" /> Hämtar kopieringar…</p>}
+        {loading && <p className="notice" role="status"><LoaderCircle size={18} className="spin" aria-hidden="true" /> Loading transfers…</p>}
         {error && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" /> {error}</p>}
         {history?.transfers.length === 0 && !loading && !error && (
           <div className={`panel ${styles.empty}`}>
             <span className="section-icon" aria-hidden="true"><History size={22} /></span>
-            <h2>Inga sparade kopieringar</h2>
-            <p>Här visas kopieringar från den här webbläsaren för dina anslutna konton.</p>
+            <h2>No saved transfers</h2>
+            <p>Transfers from this browser and your connected accounts will appear here.</p>
             <Link className="button button-accent" href="/">
-              <ListMusic size={17} aria-hidden="true" /> Till spellistor
+              <ListMusic size={17} aria-hidden="true" /> Go to playlists
             </Link>
           </div>
         )}
         {Boolean(history?.transfers.length) && (
-          <ul className={styles.list} aria-label="Sparade kopieringar">
+          <ul className={styles.list} aria-label="Saved transfers">
             {history?.transfers.map((entry) => <li key={entry.progress.previewId}><HistoryCard entry={entry} /></li>)}
           </ul>
         )}

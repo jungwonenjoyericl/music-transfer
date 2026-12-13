@@ -21,12 +21,12 @@ function albumStore() {
 }
 
 export function assertAlbumDirection(direction: TransferDirection): void {
-  if (!supportsAlbumLibrary(directions[direction].source)) throw new AppError("Välj Spotify eller Apple Music som albumkälla.");
+  if (!supportsAlbumLibrary(directions[direction].source)) throw new AppError("Choose Spotify or Apple Music as the album source.");
 }
 
 function appleAccount(session: Extract<WorkflowSession, { demo: false }>) {
   const apple = session.connections.apple;
-  if (!apple) throw new AppError("Anslut Apple Music för att fortsätta.", 401);
+  if (!apple) throw new AppError("Connect Apple Music to continue.", 401);
   return apple;
 }
 
@@ -42,15 +42,15 @@ async function readSavedAlbum(direction: TransferDirection, session: WorkflowSes
     return source === "spotify" ? getSpotifySavedAlbum(id) : getAppleLibraryAlbum(id, appleAccount(session).token);
   }
   const album = demoLibraryAlbums(source).find((item) => item.id === id);
-  if (!album) throw new AppError("Albumet finns inte i ditt demobibliotek.", 404);
+  if (!album) throw new AppError("The album is unavailable in your demo library.", 404);
   return album;
 }
 
 function nativeAccess(direction: TransferDirection, session: WorkflowSession) {
   const { target } = directions[direction];
-  if (!supportsAlbumLibrary(target)) throw new AppError("Välj Spotify eller Apple Music för att spara ett helt album.");
+  if (!supportsAlbumLibrary(target)) throw new AppError("Choose Spotify or Apple Music to save an entire album.");
   if (!session.demo && target === "spotify" && !session.connections.spotify?.canSaveSongs) {
-    throw new AppError("Anslut Spotify igen och godkänn att appen får spara album i biblioteket.", 403);
+    throw new AppError("Reconnect Spotify and allow the app to save albums to your library.", 403);
   }
 }
 
@@ -108,7 +108,7 @@ export async function openAlbumReview(id: string) {
   return { database, owner, session, direction, entry: database.read(id, owner) };
 }
 
-const unconfirmed = "Kontrollera albumet i målbiblioteket. Skrivningen kunde inte bekräftas.";
+const unconfirmed = "The save could not be confirmed. Check for the album in your destination library.";
 
 export function albumReview({ data, transfer }: StoredPreview<AlbumPreview, AlbumJob>): AlbumReview {
   if (!transfer) return { kind: "album", preview: data };
@@ -123,7 +123,7 @@ export function albumReview({ data, transfer }: StoredPreview<AlbumPreview, Albu
 
 export async function searchAlbumReview(id: string, term: string) {
   const { database, owner, entry, direction, session } = await openAlbumReview(id);
-  if (entry.transfer) throw new AppError("Albumvalet är låst eftersom överföringen har startat.", 409);
+  if (entry.transfer) throw new AppError("The album selection is locked because the transfer has started.", 409);
   nativeAccess(direction, session);
   const candidates = await findEditions(direction, session, entry.data.album, term);
   const data = { ...entry.data, candidates };
@@ -143,11 +143,11 @@ export async function confirmAlbum(id: string, albumId: string) {
   const { database, owner, entry, direction, session } = await openAlbumReview(id);
   nativeAccess(direction, session);
   if (!entry.data.candidates.some((album) => album.id === albumId)) {
-    throw new AppError("Välj en albumutgåva från den här förhandsgranskningen.");
+    throw new AppError("Choose an album edition from this preview.");
   }
   const current = entry.transfer;
   if (current) {
-    if (current.albumId !== albumId) throw new AppError("En annan albumutgåva har redan bekräftats.", 409);
+    if (current.albumId !== albumId) throw new AppError("A different album edition has already been confirmed.", 409);
     if (current.state !== "paused" || (current.retryAt ?? 0) > Date.now()) return albumReview(entry);
   }
   const claimed = database.save(entry, { transfer: { albumId, state: "saving", expiresAt: Date.now() + 90_000 } });

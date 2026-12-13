@@ -6,10 +6,10 @@ export const savedSongsPlaylistName = "Liked Songs";
 export type SavedSongsDestination = "library" | "playlist";
 
 const sourceNames: Record<Provider, string> = {
-  apple: "Bibliotekslåtar",
-  soundcloud: "Gillade låtar",
-  spotify: "Gillade låtar",
-  youtube: "Gillade musikvideor",
+  apple: "Library tracks",
+  soundcloud: "Liked tracks",
+  spotify: "Liked tracks",
+  youtube: "Liked music videos",
 };
 
 export function savedSongsSource(provider: Provider): SourcePlaylist {

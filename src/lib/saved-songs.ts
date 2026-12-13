@@ -19,16 +19,16 @@ const libraryUrls = {
 export function assertSavedSongsAccess(direction: TransferDirection, session: WorkflowSession, destination: SavedSongsDestination) {
   const { source, target, sourceName, targetName } = directions[direction];
   if (destination === "library" && !supportsSavedSongsLibrary(target)) {
-    throw new AppError(`Välj en spellista för att kopiera låtar till ${targetName}.`);
+    throw new AppError(`Choose a playlist to copy tracks to ${targetName}.`);
   }
   if (session.demo) return;
   if (!savedSongsAccess(source, session.connections).savedSongsCanRead) {
-    throw new AppError(`Anslut ${sourceName} igen och godkänn att appen får läsa dina sparade låtar.`, 403);
+    throw new AppError(`Connect ${sourceName} and allow the app to read your saved tracks.`, 403);
   }
   if (destination === "playlist") {
     assertDirectionAccess(session, direction);
   } else if (!savedSongsAccess(target, session.connections).savedSongsCanSave) {
-    throw new AppError(`Anslut ${targetName} igen och godkänn att appen får spara låtar i biblioteket.`, 403);
+    throw new AppError(`Connect ${targetName} and allow the app to save tracks to your library.`, 403);
   }
 }
 
@@ -39,7 +39,7 @@ export async function readSavedSongs(direction: TransferDirection, session: Work
   const read = {
     apple: () => {
       const apple = session.connections.apple;
-      if (!apple) throw new AppError("Anslut Apple Music för att läsa biblioteket.", 401);
+      if (!apple) throw new AppError("Connect Apple Music to read your library.", 401);
       return getAppleLibraryTracks(apple.token, apple.storefront);
     },
     soundcloud: getSoundCloudLikedTracks,
@@ -57,7 +57,7 @@ export async function savedSongsTransferTarget(
   if (destination === "playlist") {
     return session.demo ? demoTransferTarget(savedSongsSourceId, direction) : providerAdapter(target, session).transfer();
   }
-  if (target === "youtube") throw new AppError("Måltjänsten kräver en spellista.");
+  if (target === "youtube") throw new AppError("The destination service requires a playlist.");
   return {
     async create() {
       return { id: `saved-songs-${target}`, url: session.demo ? undefined : libraryUrls[target] };
@@ -67,12 +67,12 @@ export async function savedSongsTransferTarget(
       switch (target) {
         case "apple": {
           const apple = session.connections.apple;
-          if (!apple) throw new WriteRejected("Anslut Apple Music igen.", 401);
+          if (!apple) throw new WriteRejected("Reconnect Apple Music.", 401);
           await saveAppleLibraryTracks(apple.token, apple.storefront, trackIds);
           break;
         }
         case "soundcloud":
-          if (trackIds.length !== 1) throw new WriteRejected("SoundCloud tar emot en gillning åt gången.", 400);
+          if (trackIds.length !== 1) throw new WriteRejected("SoundCloud accepts one like at a time.", 400);
           return likeSoundCloudTrack(trackIds[0]);
         case "spotify":
           await saveSpotifyTracks(trackIds);

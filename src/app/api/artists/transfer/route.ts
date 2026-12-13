@@ -9,7 +9,7 @@ import { assertArtistAccess } from "@/lib/workflow-session";
 export async function GET(request: Request) {
   try {
     const id = new URL(request.url).searchParams.get("previewId");
-    if (!id) throw new AppError("Välj en artistöverföring.");
+    if (!id) throw new AppError("Choose an artist transfer.");
     const { preview } = await openArtistPreview(id);
     return jsonResponse(artistProgress(preview));
   } catch (error) {
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     const { previewId, selections } = await readJson(request);
-    if (typeof previewId !== "string") throw new AppError("Förhandsgranska artister före överföring.");
+    if (typeof previewId !== "string") throw new AppError("Preview artists before transferring them.");
     const { store, session, owner, preview } = await openArtistPreview(previewId);
     const { direction } = preview.data;
     assertArtistAccess(session, direction);
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
       if (saved) return jsonResponse(artistProgress(saved));
 
       const current = store.read(previewId, owner);
-      if (!current.transfer) throw new AppError("Listan har ändrats. Bekräfta artistvalen igen.", 409);
+      if (!current.transfer) throw new AppError("The list changed. Confirm your artist selections again.", 409);
       confirmArtistTransfer(current.data, selections, current.transfer);
       return jsonResponse(artistProgress(current));
     }

@@ -24,8 +24,8 @@ const demoSource = [
 ];
 const demoCatalog = [
   ...demoSource.filter(([id]) => id !== "linnea" && id !== "signe"),
-  ["signe", "Signe Väst", "Soloartist · akustisk pop"],
-  ["signe-band", "Signe Väst", "Band · indiepop"],
+  ["signe", "Signe Väst", "Solo artist · acoustic pop"],
+  ["signe-band", "Signe Väst", "Band · indie pop"],
   ["linnea-music", "Linnea Hav Musik"],
 ];
 
@@ -39,7 +39,7 @@ function readDemoFollowing(provider: Provider): Artist[] {
 
 export function artistCatalog(direction: TransferDirection, session: WorkflowSession) {
   const { source, target } = directions[direction];
-  if (source === "apple") throw new AppError("Apple Music kan användas som mål för artistfavoriter.", 400);
+  if (source === "apple") throw new AppError("Apple Music supports artist favorites as a destination.", 400);
 
   if (session.demo) {
     return {
@@ -51,7 +51,7 @@ export function artistCatalog(direction: TransferDirection, session: WorkflowSes
       },
       async follow(id: string) {
         if (id === `${target}-stenbron`) {
-          throw new WriteRejected(`${providers[target]} kunde inte lägga till följningen i demoläget.`, 422);
+          throw new WriteRejected(`${providers[target]} could not add the follow in demo mode.`, 422);
         }
       },
     };
@@ -70,7 +70,7 @@ export function artistCatalog(direction: TransferDirection, session: WorkflowSes
   }
 
   const apple = session.connections.apple;
-  if (!apple) throw new AppError("Anslut Apple Music för att fortsätta.", 401);
+  if (!apple) throw new AppError("Connect Apple Music to continue.", 401);
   return {
     sourceArtists,
     async following(): Promise<Artist[]> { return []; },

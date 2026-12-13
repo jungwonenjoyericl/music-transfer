@@ -39,9 +39,9 @@ function rememberTransfer(id?: string) {
 function ProviderExplanation({ source, target }: { source: Provider; target: Provider }) {
   return (
     <ul className="artist-provider-notes">
-      {target === "apple" && <li><strong>Apple Music</strong> tar emot artister som favoriter. Endast måltjänst för artistöverföring.</li>}
-      {source === "youtube" || target === "youtube" ? <li><strong>YouTube Music</strong> använder kanalprenumerationer. Kontrollera att kanalen tillhör rätt artist.</li> : null}
-      {source === "soundcloud" || target === "soundcloud" ? <li><strong>SoundCloud</strong> använder profilföljningar. Kontrollera att profilen tillhör rätt artist.</li> : null}
+      {target === "apple" && <li><strong>Apple Music</strong> supports artist favorites as a destination.</li>}
+      {source === "youtube" || target === "youtube" ? <li><strong>YouTube Music</strong> uses channel subscriptions. Check that the channel belongs to the right artist.</li> : null}
+      {source === "soundcloud" || target === "soundcloud" ? <li><strong>SoundCloud</strong> uses profile follows. Check that the profile belongs to the right artist.</li> : null}
     </ul>
   );
 }
@@ -75,7 +75,7 @@ export default function ArtistsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const fallback = "Det gick inte att läsa anslutningarna.";
+    const fallback = "Connections could not be loaded.";
     requestJson<SessionStatus>("/api/session", fallback, { signal: controller.signal }).then((status) => {
       if (controller.signal.aborted) return;
       const address = new URL(window.location.href);
@@ -84,8 +84,8 @@ export default function ArtistsPage() {
       const provider = oauthProviders.find((option) => address.searchParams.has(option));
       if (provider) {
         const outcome = address.searchParams.get(provider);
-        if (outcome === "denied") setConnectionError(`Ge ${providers[provider]} åtkomst till artistföljningarna för att fortsätta.`);
-        if (outcome === "error") setConnectionError(`Anslutningen till ${providers[provider]} misslyckades. Försök igen.`);
+        if (outcome === "denied") setConnectionError(`Grant ${providers[provider]} access to followed artists to continue.`);
+        if (outcome === "error") setConnectionError(`The connection to ${providers[provider]} failed. Try again.`);
         const id = sessionStorage.getItem(returnKey);
         if (id) address.searchParams.set("transfer", id);
         sessionStorage.removeItem(returnKey);
@@ -109,7 +109,7 @@ export default function ArtistsPage() {
   useEffect(() => {
     if (!session || !restoreId) return;
     const controller = new AbortController();
-    const fallback = "Det gick inte att läsa den sparade överföringen.";
+    const fallback = "The saved transfer could not be loaded.";
     requestJson<ArtistProgress>(statusPath(restoreId), fallback, { signal: controller.signal }).then((saved) => {
       if (controller.signal.aborted) return;
       setDirection(saved.direction);
@@ -158,7 +158,7 @@ export default function ArtistsPage() {
     if (busy || !session?.providers[provider].available) return;
     setBusy(provider);
     setConnectionError("");
-    const fallback = `Det gick inte att ansluta ${providers[provider]}.`;
+    const fallback = `Could not connect ${providers[provider]}.`;
     try {
       if (session.demo) {
         setSession(await requestJson<SessionStatus>("/api/session", fallback, postJson({ provider })));
@@ -190,7 +190,7 @@ export default function ArtistsPage() {
     if (busy || restoreId || (!ready && !(demo && canDemo))) return;
     clearTransfer();
     setBusy("preview");
-    const fallback = `Det gick inte att hämta följda artister från ${sourceName}.`;
+    const fallback = `Followed artists could not be loaded from ${sourceName}.`;
     try {
       if (demo && session?.demo) {
         let current = session;
@@ -221,7 +221,7 @@ export default function ArtistsPage() {
     const id = preview?.previewId;
     if (!id) return [];
     const { candidates } = await requestJson<{ candidates: Artist[] }>(
-      `${api}/search`, "Det gick inte att söka efter artisten.", postJson({ previewId: id, position, query }),
+      `${api}/search`, "The artist search failed.", postJson({ previewId: id, position, query }),
     );
     setPreview((current) => current?.previewId === id ? {
       ...current,
@@ -243,7 +243,7 @@ export default function ArtistsPage() {
     transferRequest.current = controller;
     setBusy("transfer");
     setTransferError("");
-    const fallback = "Överföringsstatus kunde inte hämtas. Försök igen för att läsa det sparade läget.";
+    const fallback = "Transfer status could not be loaded. Try again to check the saved progress.";
     function getProgress() {
       return requestJson<ArtistProgress>(savedStatusPath, fallback, { signal: controller.signal });
     }
@@ -280,37 +280,37 @@ export default function ArtistsPage() {
 
   return (
     <>
-      <a className="skip-link" href="#artist-connections">Till artistöverföringen</a>
+      <a className="skip-link" href="#artist-connections">Skip to artist transfer</a>
       <WorkflowHeader active="artists" demo={session?.demo} />
       <main className="shell">
         <section className="hero artist-hero" aria-labelledby="page-title">
           <div className="hero-copy">
             <ProviderRoute direction={direction} />
-            <h1 id="page-title">Följda <em>artister</em></h1>
-            <p>Ta med dina artistföljningar till en annan tjänst. Granska profilerna och välj vilka artister du vill lägga till.</p>
+            <h1 id="page-title">Followed <em>artists</em></h1>
+            <p>Bring the artists you follow to another service. Review the profiles and choose whom to add.</p>
             <div className="hero-actions">
               {progress ? (
-                <a className="button button-accent" href="#artist-results">Visa resultat <ArrowRight size={17} aria-hidden="true" /></a>
+                <a className="button button-accent" href="#artist-results">View results <ArrowRight size={17} aria-hidden="true" /></a>
               ) : preview ? (
-                <a className="button button-accent" href="#artist-review">Granska profiler <ArrowRight size={17} aria-hidden="true" /></a>
+                <a className="button button-accent" href="#artist-review">Review profiles <ArrowRight size={17} aria-hidden="true" /></a>
               ) : session?.demo ? (
                 <button className="button button-accent" type="button" disabled={Boolean(busy || restoreId) || !canDemo} onClick={() => void loadPreview(true)}>
-                  {busy === "preview" ? <>Hämtar demoprofiler <LoaderCircle className="spin" size={16} aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Prova artistöverföring</>}
+                  {busy === "preview" ? <>Loading demo profiles <LoaderCircle className="spin" size={16} aria-hidden="true" /></> : <><Play size={16} aria-hidden="true" /> Try an artist transfer</>}
                 </button>
               ) : (
-                <a className="button button-accent" href="#artist-connections">{ready ? "Hämta följda artister" : "Anslut dina tjänster"} <ArrowRight size={17} aria-hidden="true" /></a>
+                <a className="button button-accent" href="#artist-connections">{ready ? "Load followed artists" : "Connect your services"} <ArrowRight size={17} aria-hidden="true" /></a>
               )}
             </div>
           </div>
         </section>
 
-        <nav className="workflow-nav artist-steps" aria-label="Steg för artistöverföring">
+        <nav className="workflow-nav artist-steps" aria-label="Artist transfer steps">
           <ol>
-            <li><a href="#artist-connections" aria-current={activeSection === "accounts" ? "step" : undefined}><Link2 size={16} aria-hidden="true" /> Anslutningar</a></li>
+            <li><a href="#artist-connections" aria-current={activeSection === "accounts" ? "step" : undefined}><Link2 size={16} aria-hidden="true" /> Connections</a></li>
             <li>{preview && !progress
-              ? <a href="#artist-review" aria-current={activeSection === "review" ? "step" : undefined}><UsersRound size={16} aria-hidden="true" /> Granska profiler</a>
-              : <span className="workflow-pending"><UsersRound size={16} aria-hidden="true" /> Granska profiler</span>}</li>
-            <li><a href="#artist-transfer" aria-current={activeSection === "transfer" ? "step" : undefined}><Send size={16} aria-hidden="true" /> Överföring</a></li>
+              ? <a href="#artist-review" aria-current={activeSection === "review" ? "step" : undefined}><UsersRound size={16} aria-hidden="true" /> Review profiles</a>
+              : <span className="workflow-pending"><UsersRound size={16} aria-hidden="true" /> Review profiles</span>}</li>
+            <li><a href="#artist-transfer" aria-current={activeSection === "transfer" ? "step" : undefined}><Send size={16} aria-hidden="true" /> Transfer</a></li>
           </ol>
         </nav>
 
@@ -320,11 +320,11 @@ export default function ArtistsPage() {
               <div className="section-heading section-with-action">
                 <span className="section-icon" aria-hidden="true"><Link2 size={20} /></span>
                 <div className="section-name">
-                  <h2 id="artist-connections-title">Källa och mål</h2>
-                  <p>Anslut kontona för att läsa följningar och lägga till valda profiler.</p>
+                  <h2 id="artist-connections-title">Source and destination</h2>
+                  <p>Connect your accounts to read follows and add selected profiles.</p>
                 </div>
                 {reversed && supportsArtistDirection(reversed) && (
-                  <button className="button button-quiet direction-switch" type="button" disabled={Boolean(busy)} onClick={() => changeDirection(reversed)}><ArrowLeftRight size={16} aria-hidden="true" /> Byt riktning</button>
+                  <button className="button button-quiet direction-switch" type="button" disabled={Boolean(busy)} onClick={() => changeDirection(reversed)}><ArrowLeftRight size={16} aria-hidden="true" /> Reverse direction</button>
                 )}
               </div>
 
@@ -334,7 +334,7 @@ export default function ArtistsPage() {
                   <div><p>{sessionError}</p><button className="text-button" type="button" onClick={() => {
                     setSessionError("");
                     setSessionAttempt((attempt) => attempt + 1);
-                  }}>Försök igen</button></div>
+                  }}>Try again</button></div>
                 </div>
               )}
               {connectionError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" /> {connectionError}</p>}
@@ -348,7 +348,7 @@ export default function ArtistsPage() {
                       <div className="service-main">
                         <ServiceIcon provider={provider} />
                         <div className="service-selector">
-                          <label htmlFor={`artist-${role}`}>{role === "source" ? "Källtjänst" : "Måltjänst"}</label>
+                          <label htmlFor={`artist-${role}`}>{role === "source" ? "Source service" : "Destination service"}</label>
                           <div className="select-shell">
                             <select className="select-control" id={`artist-${role}`} value={provider} disabled={Boolean(busy)} onChange={(event) => {
                               const next = event.target.value;
@@ -356,7 +356,7 @@ export default function ArtistsPage() {
                             }}>
                               {providerIds.map((option) => (
                                 <option key={option} value={option} disabled={!artistCapabilities[option][role] || option === (role === "source" ? target : source)}>
-                                  {providers[option]}{!artistCapabilities[option][role] ? " (saknar stöd)" : session?.providers[option].available === false ? " (ej konfigurerad)" : ""}
+                                  {providers[option]}{!artistCapabilities[option][role] ? " (unavailable)" : session?.providers[option].available === false ? " (not configured)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -364,14 +364,14 @@ export default function ArtistsPage() {
                           </div>
                         </div>
                       </div>
-                      {account?.available === false ? <span className="service-unavailable">Ej konfigurerad</span> : authorized
+                      {account?.available === false ? <span className="service-unavailable">Not configured</span> : authorized
                         ? (<div className="service-state">
-                          <span className="connection-badge"><Check size={14} aria-hidden="true" /> Ansluten</span>
-                          {!session?.demo && <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => void connect(provider)}>Anslut igen</button>}
+                          <span className="connection-badge"><Check size={14} aria-hidden="true" /> Connected</span>
+                          {!session?.demo && <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => void connect(provider)}>Reconnect</button>}
                         </div>)
                         : <button className="button button-outline" type="button" disabled={!account?.available || Boolean(busy)} onClick={() => void connect(provider)}>
-                          {busy === provider ? <><LoaderCircle className="spin" size={15} aria-hidden="true" /> Ansluter…</>
-                            : account?.connected ? `Ge ${providers[provider]} åtkomst` : `Anslut ${providers[provider]}`}
+                          {busy === provider ? <><LoaderCircle className="spin" size={15} aria-hidden="true" /> Connecting…</>
+                            : account?.connected ? `Grant ${providers[provider]} access` : `Connect ${providers[provider]}`}
                         </button>}
                     </div>
                   );
@@ -381,7 +381,7 @@ export default function ArtistsPage() {
               <ProviderExplanation source={source} target={target} />
               <div className="artist-load">
                 <button className="button button-dark" type="button" disabled={!ready || Boolean(busy || restoreId)} onClick={() => void loadPreview()}>
-                  {busy === "preview" ? <>Hämtar artister <LoaderCircle className="spin" size={16} aria-hidden="true" /></> : <>Hämta följda artister <ArrowRight size={16} aria-hidden="true" /></>}
+                  {busy === "preview" ? <>Loading artists <LoaderCircle className="spin" size={16} aria-hidden="true" /></> : <>Load followed artists <ArrowRight size={16} aria-hidden="true" /></>}
                 </button>
                 {loadError && <p className="notice error-notice" role="alert"><CircleAlert size={18} aria-hidden="true" /> {loadError}</p>}
               </div>
@@ -415,13 +415,13 @@ export default function ArtistsPage() {
                 document.getElementById("artist-connections")?.scrollIntoView();
               }}
             />
-            <div className="privacy-note"><span aria-hidden="true"><LockKeyhole size={17} /></span><p>Dina följningar hos {sourceName} finns kvar efter överföringen.</p></div>
+            <div className="privacy-note"><span aria-hidden="true"><LockKeyhole size={17} /></span><p>The source account on {sourceName} keeps its existing follows.</p></div>
           </div>
         </div>
 
         <footer className="footer">
           <Disc3 size={17} aria-hidden="true" /><span>MusicTransfer</span>
-          <a href="#page-title" aria-label="Till sidans början"><ArrowUp size={16} aria-hidden="true" /></a>
+          <a href="#page-title" aria-label="Back to top"><ArrowUp size={16} aria-hidden="true" /></a>
         </footer>
       </main>
     </>

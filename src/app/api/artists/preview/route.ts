@@ -11,13 +11,13 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const { direction: value = defaultArtistDirection } = await readJson(request);
     const direction = parseDirection(value);
-    if (!direction) throw new AppError("Välj en källa och ett mål.", 400);
+    if (!direction) throw new AppError("Choose a source and destination.", 400);
     assertArtistDirection(direction);
 
     const session = await requireSession(direction);
     assertArtistAccess(session, direction);
     const browserId = await browserSessionId(true);
-    if (!browserId) throw new AppError("Det gick inte att skapa en artistförhandsgranskning.", 500);
+    if (!browserId) throw new AppError("The artist preview could not be created.", 500);
 
     const draft = await generateArtistDraft(direction, artistCatalog(direction, session));
     const { previewId, rows } = artistPreviewStore().create(draft, browserId, session.account);

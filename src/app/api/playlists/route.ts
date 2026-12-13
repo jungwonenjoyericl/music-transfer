@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   try {
     const value = new URL(request.url).searchParams.get("direction");
     const direction = parseDirection(value ?? defaultDirection);
-    if (!direction) throw new AppError("Välj en överföringsriktning.");
+    if (!direction) throw new AppError("Choose a transfer direction.");
 
     const session = await requireSession(direction);
     assertDirectionAccess(session, direction);

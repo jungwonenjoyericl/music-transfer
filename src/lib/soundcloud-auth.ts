@@ -29,7 +29,7 @@ function credentials() {
   const clientId = process.env.SOUNDCLOUD_CLIENT_ID;
   const clientSecret = process.env.SOUNDCLOUD_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw new AppError("SoundCloud är inte konfigurerat. Kontrollera serverns miljövariabler.", 503);
+    throw new AppError("SoundCloud is not configured. Check the server environment variables.", 503);
   }
   return { clientId, clientSecret };
 }
@@ -84,7 +84,7 @@ export async function getSoundCloudConnection() {
 
 export async function requireSoundCloudSession() {
   const session = await getSoundCloudSession();
-  if (!session) throw new AppError("Anslut till SoundCloud först.", 401);
+  if (!session) throw new AppError("Connect SoundCloud first.", 401);
   return session;
 }
 
@@ -143,19 +143,19 @@ async function requestSoundCloudToken(params: Record<string, string>): Promise<S
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new AppError("Det gick inte att nå SoundCloud. Försök igen.", 502);
+    throw new AppError("SoundCloud could not be reached. Try again.", 502);
   }
 
   if (params.grant_type === "refresh_token" && (response.status === 400 || response.status === 401)) {
-    throw new AppError("SoundCloud-anslutningen har upphört. Anslut SoundCloud igen.", 401);
+    throw new AppError("The SoundCloud connection has expired. Reconnect SoundCloud.", 401);
   }
-  if (!response.ok) throw new AppError("SoundCloud kunde inte slutföra anslutningen. Försök igen.", 502);
+  if (!response.ok) throw new AppError("SoundCloud could not complete the connection. Try again.", 502);
 
   const token = (await response.json().catch(() => null)) as SoundCloudToken | null;
   if (!token || typeof token.access_token !== "string" || !token.access_token ||
       typeof token.refresh_token !== "string" || !token.refresh_token ||
       !Number.isFinite(token.expires_in) || token.expires_in <= 0) {
-    throw new AppError("SoundCloud skickade ett oväntat svar vid anslutning.", 502);
+    throw new AppError("SoundCloud returned an unexpected response during connection.", 502);
   }
   return token;
 }
@@ -181,7 +181,7 @@ const refreshes = new Map<string, Promise<SoundCloudToken>>();
 export async function refreshSoundCloudSession(session: SoundCloudSession) {
   return withSyncRotation(sessionCookie, async () => {
     const current = await getSoundCloudSession();
-    if (!current) throw new AppError("Anslutningen har upphört. Anslut tjänsten igen.", 401);
+    if (!current) throw new AppError("The connection has expired. Reconnect the service.", 401);
     if (current.accessToken !== session.accessToken) return current;
     const key = createHash("sha256").update(session.refreshToken).digest("hex");
     let pending = refreshes.get(key);

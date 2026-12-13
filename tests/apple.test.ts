@@ -36,7 +36,7 @@ test("passes both authorization headers and reports denied Apple Music access", 
 
   await assert.rejects(() => verifyAppleMusicUserToken(fakeToken), {
     status: 403,
-    message: /Apple Music nekade åtkomst/,
+    message: /Apple Music denied access/,
   });
 
   const [request] = fetch.mock.calls;
@@ -66,14 +66,14 @@ test("creates an Apple library playlist and appends ordered song references", as
     return new Response(null, { status: 204 });
   });
 
-  assert.deepEqual(await createApplePlaylist(fakeToken, "Spellista från test"), playlist);
+  assert.deepEqual(await createApplePlaylist(fakeToken, "Test playlist"), playlist);
   await addApplePlaylistTracks(fakeToken, playlist.id, ["200", "100", "200"]);
 
   assert.deepEqual(requests, [
     {
       url: `${api}/me/library/playlists`,
       method: "POST",
-      body: { attributes: { name: "Spellista från test" } },
+      body: { attributes: { name: "Test playlist" } },
     },
     {
       url: `${api}/me/library/playlists/${playlist.id}/tracks`,
@@ -170,12 +170,12 @@ test("keeps an Apple library write unconfirmed when the verification read fails"
   );
   await assert.rejects(() => saveAppleLibraryTracks(fakeToken, "se", ["123"]), {
     status: 502,
-    message: /tog emot begäran men låtarna kunde ännu inte bekräftas/,
+    message: /accepted the request but the tracks could not yet be confirmed/,
   });
 });
 
 test("reads library albums, preserves catalog editions, and verifies the selected album after saving", async (context) => {
-  const album = { id: "l.collection", type: "library-albums", attributes: { name: "Stilla rum", artistName: "Signe Väst", trackCount: 7 } };
+  const album = { id: "l.collection", type: "library-albums", attributes: { name: "Quiet Rooms", artistName: "Signe Väst", trackCount: 7 } };
   const fetch = context.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
     const url = new URL(input);
     const user = new Headers(options.headers).get("Music-User-Token");
@@ -187,7 +187,7 @@ test("reads library albums, preserves catalog editions, and verifies the selecte
         assert.equal(url.searchParams.get("types"), "albums");
         return Response.json({ results: { albums: { data: [
           { ...album, id: "123", type: "albums" },
-          { ...album, id: "456", type: "albums", attributes: { ...album.attributes, name: "Stilla rum (Deluxe)", trackCount: 10 } },
+          { ...album, id: "456", type: "albums", attributes: { ...album.attributes, name: "Quiet Rooms (Deluxe)", trackCount: 10 } },
         ] } } });
       case "/v1/me/library":
         assert.equal(options.method, "POST");
@@ -203,13 +203,13 @@ test("reads library albums, preserves catalog editions, and verifies the selecte
     }
   });
   assert.equal((await getAppleLibraryAlbums(fakeToken))[0].id, album.id);
-  assert.deepEqual((await searchAppleAlbums("se", "Stilla rum")).map(({ id, trackCount }) => [id, trackCount]), [["123", 7], ["456", 10]]);
+  assert.deepEqual((await searchAppleAlbums("se", "Quiet Rooms")).map(({ id, trackCount }) => [id, trackCount]), [["123", 7], ["456", 10]]);
   await saveAppleLibraryAlbum(fakeToken, "se", "456");
   assert.equal(fetch.mock.callCount(), 4);
 });
 
 test("reads Apple Music recent tracks in the order returned by the service", async (context) => {
-  const song = { id: "123", type: "songs", attributes: { name: "Stilla rum", artistName: "Signe Väst", isrc: "SEABC2600001" } };
+  const song = { id: "123", type: "songs", attributes: { name: "Quiet Rooms", artistName: "Signe Väst", isrc: "SEABC2600001" } };
   context.mock.method(globalThis, "fetch", async (input: string, options: RequestInit) => {
     assert.equal(input, `${api}/me/recent/played/tracks?limit=30`);
     assert.equal(new Headers(options.headers).get("Music-User-Token"), fakeToken);
@@ -219,17 +219,17 @@ test("reads Apple Music recent tracks in the order returned by the service", asy
 });
 
 test("reads editable Apple library playlists and enriches songs without changing source order", async (context) => {
-  const playlist = { id: "p.editable", type: "library-playlists", attributes: { name: "Studiofavoriter", canEdit: true } };
-  const followed = { ...playlist, id: "p.followed", attributes: { name: "Följd spellista", canEdit: false } };
+  const playlist = { id: "p.editable", type: "library-playlists", attributes: { name: "Studio Favorites", canEdit: true } };
+  const followed = { ...playlist, id: "p.followed", attributes: { name: "Followed playlist", canEdit: false } };
   const song = {
     id: "i.library-song",
     type: "library-songs",
-    attributes: { name: "Kväll", artistName: "Signe", durationInMillis: 211_000, playParams: { catalogId: "123" } },
+    attributes: { name: "Evening", artistName: "Signe", durationInMillis: 211_000, playParams: { catalogId: "123" } },
   };
   const localSong = {
     id: "i.local-song",
     type: "library-songs",
-    attributes: { name: "Gryning", artistName: "Signe", durationInMillis: 190_000 },
+    attributes: { name: "Dawn", artistName: "Signe", durationInMillis: 190_000 },
   };
   const listing = "/v1/me/library/playlists";
   const trackPath = `${listing}/${playlist.id}/tracks`;

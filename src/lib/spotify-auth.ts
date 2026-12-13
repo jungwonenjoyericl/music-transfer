@@ -63,7 +63,7 @@ function spotifyCredentials() {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    throw new AppError("Spotify är inte konfigurerat. Kontrollera serverns miljövariabler.", 503);
+    throw new AppError("Spotify is not configured. Check the server environment variables.", 503);
   }
   return { clientId, clientSecret };
 }
@@ -131,7 +131,7 @@ export async function getSpotifyConnection() {
 
 export async function requireSpotifySession() {
   const session = await getSpotifySession();
-  if (!session) throw new AppError("Anslut till Spotify först.", 401);
+  if (!session) throw new AppError("Connect Spotify first.", 401);
   return session;
 }
 
@@ -192,19 +192,19 @@ async function requestSpotifyToken(params: URLSearchParams): Promise<SpotifyToke
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new AppError("Det gick inte att nå Spotify. Försök igen.", 502);
+    throw new AppError("Spotify could not be reached. Try again.", 502);
   }
 
   if (response.status === 400 && params.get("grant_type") === "refresh_token") {
     await clearSpotifySession();
-    throw new AppError("Spotify-anslutningen har upphört. Anslut Spotify igen.", 401);
+    throw new AppError("The Spotify connection has expired. Reconnect Spotify.", 401);
   }
-  if (!response.ok) throw new AppError("Spotify kunde inte slutföra anslutningen. Försök igen.", 502);
+  if (!response.ok) throw new AppError("Spotify could not complete the connection. Try again.", 502);
 
   const token = (await response.json().catch(() => null)) as SpotifyTokenResponse | null;
   if (!token || typeof token.access_token !== "string" || !token.access_token
     || !Number.isFinite(token.expires_in) || token.expires_in <= 0) {
-    throw new AppError("Spotify skickade ett oväntat svar vid anslutning.", 502);
+    throw new AppError("Spotify returned an unexpected response during connection.", 502);
   }
   return token;
 }
@@ -217,9 +217,9 @@ export async function exchangeSpotifyCode(code: string, direction: TransferDirec
   }));
   const granted = grantedScopes(token.scope);
   if (!spotifyScopes(direction, intent).every((scope) => granted.includes(scope))) {
-    throw new AppError("Spotify gav inte den behörighet som överföringen kräver.", 403);
+    throw new AppError("Spotify did not grant the permissions required for the transfer.", 403);
   }
-  if (!token.refresh_token) throw new AppError("Spotify skickade ett oväntat svar vid anslutning.", 502);
+  if (!token.refresh_token) throw new AppError("Spotify returned an unexpected response during connection.", 502);
   return { ...token, refresh_token: token.refresh_token };
 }
 
@@ -248,7 +248,7 @@ export async function saveSpotifyConnection(
 export async function refreshSpotifySession(session: SpotifySession) {
   return withSyncRotation(sessionCookie, async () => {
     const current = await getSpotifySession();
-    if (!current) throw new AppError("Anslutningen har upphört. Anslut tjänsten igen.", 401);
+    if (!current) throw new AppError("The connection has expired. Reconnect the service.", 401);
     if (current.accessToken !== session.accessToken) return current;
     const token = await requestSpotifyToken(new URLSearchParams({
       grant_type: "refresh_token",

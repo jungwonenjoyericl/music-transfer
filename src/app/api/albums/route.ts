@@ -6,7 +6,7 @@ import { browserSessionId, requireSession } from "@/lib/workflow-session";
 
 function albumDirection(value: unknown) {
   const direction = parseDirection(value);
-  if (!direction) throw new AppError("Välj en överföringsriktning.");
+  if (!direction) throw new AppError("Choose a transfer direction.");
   assertAlbumDirection(direction);
   return direction;
 }
@@ -25,10 +25,10 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const { direction: value, albumId } = await readJson(request);
     const direction = albumDirection(value);
-    if (typeof albumId !== "string" || !albumId || albumId.length > 256) throw new AppError("Välj ett sparat album.");
+    if (typeof albumId !== "string" || !albumId || albumId.length > 256) throw new AppError("Choose a saved album.");
     const session = await requireSession(direction);
     const browserId = await browserSessionId(true);
-    if (!browserId) throw new AppError("Det gick inte att skapa en förhandsgranskning.", 500);
+    if (!browserId) throw new AppError("The preview could not be created.", 500);
     return jsonResponse(await prepareAlbum(direction, session, albumId, browserId));
   } catch (error) {
     return errorResponse(error);

@@ -9,14 +9,14 @@ import { nextTransferWrite, performTransferWrite, prepareTransfer, startTransfer
 import { openStoredPreview } from "@/lib/workflow-session";
 
 function progressResponse({ data, transfer }: StoredPreview) {
-  if (!transfer) throw new AppError("Kopieringen har inte startat.", 404);
+  if (!transfer) throw new AppError("The transfer has not started.", 404);
   return jsonResponse(transferProgress(data, transfer));
 }
 
 export async function GET(request: Request) {
   try {
     const previewId = new URL(request.url).searchParams.get("previewId");
-    if (!previewId) throw new AppError("Välj en kopiering.");
+    if (!previewId) throw new AppError("Choose a transfer.");
     const { preview } = await openStoredPreview(previewId);
     return progressResponse(preview);
   } catch (error) {
@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     const { previewId, selections } = await readJson(request);
-    if (typeof previewId !== "string") throw new AppError("Förhandsgranska spellistan före kopiering.");
+    if (typeof previewId !== "string") throw new AppError("Preview the playlist before transferring it.");
 
     const { store, session, owner, preview } = await openStoredPreview(previewId);
     const { direction, playlist, rows, destination, savedSongsDestination } = preview.data;
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
       if (confirmed) return progressResponse(confirmed);
 
       const current = store.read(previewId, owner);
-      if (!current.transfer) throw new AppError("Låtvalen har ändrats. Bekräfta kopieringen igen.", 409);
+      if (!current.transfer) throw new AppError("The track selections changed. Confirm the transfer again.", 409);
       startTransfer(items, current.transfer);
       return progressResponse(current);
     }

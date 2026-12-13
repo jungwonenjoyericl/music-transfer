@@ -10,17 +10,17 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const { previewId, position, query } = await readJson(request);
     if (typeof previewId !== "string" || typeof position !== "number" || !Number.isInteger(position)) {
-      throw new AppError("Välj en låt i förhandsgranskningen.");
+      throw new AppError("Choose a track from the preview.");
     }
     const id = previewId;
     const term = typeof query === "string" ? query.trim() : "";
-    if (!term || term.length > 200) throw new AppError("Ange en söktext på högst 200 tecken.");
+    if (!term || term.length > 200) throw new AppError("Enter a search term of up to 200 characters.");
 
     const { store, session, owner, preview: initial } = await openStoredPreview(id);
     function searchableRow(entry: StoredPreview) {
-      if (entry.transfer) throw new AppError("Låtvalen är låsta eftersom kopieringen har startat.", 409);
+      if (entry.transfer) throw new AppError("The track selections are locked because the transfer has started.", 409);
       const row = entry.data.rows.find((row) => row.position === position);
-      if (!row || row.status === "unavailable") throw new AppError("Låten kan inte sökas i katalogen.");
+      if (!row || row.status === "unavailable") throw new AppError("This track cannot be searched in the catalog.");
       return row;
     }
 
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     const candidates = new Map([...row.candidates, ...matches].map((candidate) => [candidate.id, candidate]));
     const rows = entry.data.rows.map((item) => item === row ? { ...row, candidates: [...candidates.values()] } : item);
     if (!store.save(entry, { data: { ...entry.data, rows } })) {
-      throw new AppError("Låtvalen har ändrats. Sök igen.", 409);
+      throw new AppError("The track selections changed. Search again.", 409);
     }
     return jsonResponse({ matches });
   } catch (error) {

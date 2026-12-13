@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
     const id = params.get("previewId");
-    if (!id) throw new AppError("Välj en förhandsgranskning eller kopiering.");
+    if (!id) throw new AppError("Choose a preview or transfer.");
     const { preview: { data, transfer } } = await openStoredPreview(id);
     const unresolved = params.get("scope") === "unresolved";
     const positions = new Map(transfer?.tracks.map(({ position }, index) => [position, index]));
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       if (unresolved && (outcome === "copied" || outcome === "already-present" || outcome === "confident")) return [];
       return [{ track, status: outcome }];
     });
-    const filename = unresolved ? "olosta-latar.csv" : "latlista.csv";
+    const filename = unresolved ? "unresolved-tracks.csv" : "tracks.csv";
     return new Response(serializeTrackCsv(rows), { headers: {
       "Cache-Control": "no-store",
       "Content-Type": "text/csv; charset=utf-8",

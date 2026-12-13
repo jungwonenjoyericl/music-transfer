@@ -21,18 +21,18 @@ function song(
 }
 
 const tracks = [
-  song("01", "Fönster mot gården", "Signe Väst", 218_000, "Stilla rum", "SEMTX2600001"),
-  song("02", "Silverlinjen", "Mira Norr", 195_000, "Över taken"),
-  song("03", "Mellan två städer", "The Quiet Signals", 231_000, "Korta avstånd", "SEMTX2600003"),
-  song("04", "Så nära", "Alva Jun", 204_000, "Så nära"),
-  song("05", "Efter regnet", "Glänta", 243_000, "Hållplats", "SEMTX2600005"),
-  song("06", "Blå timmen", "Joakim Ljus", 267_000, "Flytande ljus"),
-  song("07", "Ingen sover än", "Mira Norr", 183_000, "Över taken"),
-  song("08", "Långt härifrån", "Juni & Atlas", 228_000, "Hem till dig"),
-  song("09", "Där vi väntar", "Linnea Hav", 199_000, "Samma himmel"),
-  song("10", "Sista stationen", "Norrsken Studio", 217_000, "Depån"),
+  song("01", "Window to the Courtyard", "Signe Väst", 218_000, "Quiet Rooms", "SEMTX2600001"),
+  song("02", "Silver Line", "Mira Norr", 195_000, "Above the Rooftops"),
+  song("03", "Between Two Cities", "The Quiet Signals", 231_000, "Short Distances", "SEMTX2600003"),
+  song("04", "So Close", "Alva Jun", 204_000, "So Close"),
+  song("05", "After the Rain", "Glänta", 243_000, "The Bus Stop", "SEMTX2600005"),
+  song("06", "Blue Hour", "Joakim Ljus", 267_000, "Floating Light"),
+  song("07", "Still Awake", "Mira Norr", 183_000, "Above the Rooftops"),
+  song("08", "Far From Here", "Juni & Atlas", 228_000, "Home to You"),
+  song("09", "Where We Wait", "Linnea Hav", 199_000, "Same Sky"),
+  song("10", "The Last Station", "Norrsken Studio", 217_000, "The Depot"),
   song("11", "Falkenberg", "Stenbron", 209_000, "Falkenberg", "SEMTX2600011"),
-  song("12", "Hemväg", "Signe Väst", 201_000, "Stilla rum"),
+  song("12", "On the Way Home", "Signe Väst", 201_000, "Quiet Rooms"),
 ];
 
 function demoCatalog(provider: string): Track[] {
@@ -42,22 +42,22 @@ function demoCatalog(provider: string): Track[] {
       case "04":
         return [
           {
-            ...destination, title: "Så nära (Live)", album: "Live på Fylkingen", durationMs: 216_000,
+            ...destination, title: "So Close (Live)", album: "Live at Fylkingen", durationMs: 216_000,
             previewUrl: "/previews/sa-nara-live.mp3",
           },
           {
-            ...destination, id: `${destination.id}-acoustic`, title: "Så nära (Acoustic)", album: "Stillsamma versioner",
+            ...destination, id: `${destination.id}-acoustic`, title: "So Close (Acoustic)", album: "Quiet Versions",
             durationMs: 197_000, previewUrl: "/previews/sa-nara-acoustic.mp3",
           },
         ];
       case "07":
         return [{
-          ...destination, title: "Ingen sover än (Remix)", album: "Över taken (Remixer)", durationMs: 210_000,
+          ...destination, title: "Still Awake (Remix)", album: "Above the Rooftops (Remixes)", durationMs: 210_000,
           previewUrl: "/previews/ingen-sover-an-remix.mp3",
         }];
       case "09":
         return [{
-          ...destination, title: "Där vi väntar än (Akustisk)", durationMs: 205_000,
+          ...destination, title: "Where We Still Wait (Acoustic)", durationMs: 205_000,
           previewUrl: "/previews/dar-vi-vantar-an.mp3",
         }];
       case "10":
@@ -69,22 +69,22 @@ function demoCatalog(provider: string): Track[] {
 }
 
 const spotifyLists = [
-  { id: demoExamples.spotify, name: "Kvällsskiftet", positions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
-  { id: "sondag-i-juni", name: "Söndag i juni", positions: [1, 10, 4, 11, 8] },
+  { id: demoExamples.spotify, name: "Evening Shift", positions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+  { id: "sondag-i-juni", name: "Sunday in June", positions: [1, 10, 4, 11, 8] },
   {
     id: "nattbussen-hem",
-    name: "Nattbussen hem",
-    description: "Demolistan simulerar ett Apple Music-fel för låten Blå timmen.",
+    name: "The Night Bus Home",
+    description: "This demo playlist simulates Apple Music rejecting Blue Hour.",
     positions: [7, 2, 5, 4, 0, 5],
   },
 ];
 
 const appleLists = [
-  { id: demoExamples.apple, name: "Studiofavoriter", positions: [2, 1, 3, 0, 6, 8, 9, 10] },
+  { id: demoExamples.apple, name: "Studio Favorites", positions: [2, 1, 3, 0, 6, 8, 9, 10] },
   {
     id: "sena-taget",
-    name: "Sena tåget",
-    description: "Demolistan simulerar ett Spotify-fel för låten Blå timmen.",
+    name: "The Late Train",
+    description: "This demo playlist simulates Spotify rejecting Blue Hour.",
     positions: [7, 2, 5, 4, 0, 5],
   },
 ];
@@ -93,17 +93,17 @@ const lists: Record<Provider, (typeof spotifyLists)[number][]> = {
   spotify: spotifyLists,
   apple: appleLists,
   soundcloud: [
-    { id: demoExamples.soundcloud, name: "Nattljus", positions: [7, 3, 1, 6, 8, 11] },
-    { id: "regnpaus", name: "Regnpaus", positions: [1, 4, 8, 2, 0] },
+    { id: demoExamples.soundcloud, name: "Night Lights", positions: [7, 3, 1, 6, 8, 11] },
+    { id: "regnpaus", name: "Rain Break", positions: [1, 4, 8, 2, 0] },
   ],
   youtube: [
-    { id: demoExamples.youtube, name: "Söndagsmix", positions: [4, 3, 10, 8, 7, 0] },
-    { id: "sena-kvallar", name: "Sena kvällar", positions: [8, 11, 6, 3, 1] },
+    { id: demoExamples.youtube, name: "Sunday Mix", positions: [4, 3, 10, 8, 7, 0] },
+    { id: "sena-kvallar", name: "Late Nights", positions: [8, 11, 6, 3, 1] },
   ],
 };
 
 function demoPlaylist({ positions, ...list }: (typeof spotifyLists)[number]): SourcePlaylist {
-  return { ...list, owner: "Demobibliotek", trackCount: positions.length };
+  return { ...list, owner: "Demo library", trackCount: positions.length };
 }
 
 export function demoPlaylists(direction: TransferDirection): SourcePlaylist[] {
@@ -113,7 +113,7 @@ export function demoPlaylists(direction: TransferDirection): SourcePlaylist[] {
 export function readDemoPlaylist(id: string, direction: TransferDirection) {
   const { source } = directions[direction];
   const list = lists[source].find((playlist) => playlist.id === id);
-  if (!list) throw new AppError("Demospellistan finns inte.", 404);
+  if (!list) throw new AppError("The demo playlist was not found.", 404);
   return {
     playlist: demoPlaylist(list),
     tracks: list.positions.map<SourceTrack>((position) => {
@@ -152,9 +152,9 @@ export function readDemoListeningTracks(id: ListeningSourceId, source: Provider)
 }
 
 const demoAlbums = [
-  { id: "stilla-rum", title: "Stilla rum", artist: "Signe Väst", releaseDate: "2022", positions: [0, 11] },
-  { id: "stilla-rum-deluxe", title: "Stilla rum (Deluxe)", artist: "Signe Väst", releaseDate: "2024", positions: [0, 11, 3] },
-  { id: "over-taken", title: "Över taken", artist: "Mira Norr", releaseDate: "2023", positions: [1, 6] },
+  { id: "stilla-rum", title: "Quiet Rooms", artist: "Signe Väst", releaseDate: "2022", positions: [0, 11] },
+  { id: "stilla-rum-deluxe", title: "Quiet Rooms (Deluxe)", artist: "Signe Väst", releaseDate: "2024", positions: [0, 11, 3] },
+  { id: "over-taken", title: "Above the Rooftops", artist: "Mira Norr", releaseDate: "2023", positions: [1, 6] },
 ];
 
 export function demoLibraryAlbums(provider: Provider, catalog = false): Album[] {
@@ -167,7 +167,7 @@ export function demoLibraryAlbums(provider: Provider, catalog = false): Album[] 
 
 export function readDemoAlbumTracks(album: Album, provider: Provider): SourceTrack[] {
   const entry = demoAlbums.find(({ id }) => album.id === `${provider}-${id}`);
-  if (!entry) throw new AppError("Albumet finns inte i demobiblioteket.", 404);
+  if (!entry) throw new AppError("The album is unavailable in the demo library.", 404);
   return entry.positions.map((position) => ({ track: { ...tracks[position], id: `${provider}-${tracks[position].id}` } }));
 }
 
@@ -197,7 +197,7 @@ export function demoTransferTarget(playlistId: string, direction: TransferDirect
     },
     async append(_id, trackIds) {
       if (failing && trackIds.includes(`${provider}-06`)) {
-        throw new WriteRejected(`Demoläget simulerade att ${targetName} avvisade låten.`, 422);
+        throw new WriteRejected(`The demo simulated a response from ${targetName} rejecting this track.`, 422);
       }
     },
   };
