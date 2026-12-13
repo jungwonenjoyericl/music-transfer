@@ -1,0 +1,16 @@
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  durationMs: number | null;
+  isrc?: string;
+  album?: string;
+}
+
+export type MatchStatus = "confident" | "uncertain" | "missing";
+
+export interface TrackMatch {
+  status: MatchStatus;
+  candidates: Track[];
+  selectedId: string | null;
+}
